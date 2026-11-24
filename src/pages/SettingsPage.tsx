@@ -113,9 +113,14 @@ export default function SettingsPage() {
   useEffect(() => {
     const readHash = () => {
       const id = window.location.hash.slice(1);
-      if (SECTIONS.some((section) => section.id === id)) setActiveSection(id);
+      if (!SECTIONS.some((section) => section.id === id)) return "";
+      setActiveSection(id);
+      return id;
     };
-    readHash();
+    // A link from inside the app (e.g. the assistant guide of a recording)
+    // does not scroll to its fragment by itself.
+    const wanted = readHash();
+    if (wanted) document.getElementById(wanted)?.scrollIntoView?.();
     window.addEventListener("hashchange", readHash);
     const visibleSections = new Set<string>();
     const observer =

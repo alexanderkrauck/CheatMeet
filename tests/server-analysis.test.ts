@@ -337,50 +337,116 @@ describe("analysis endpoints", () => {
         body: JSON.stringify(body),
       });
 
-    it("answers only from the transcript it was given", async () => {
+    const sent = () =>
+      client.models.generateContent.mock.calls.at(-1)![0].contents[0].parts[0].text as string;
+
+    it("answers a meeting question from the notes and the recent transcript, and says so", async () => {
       client.models.generateContent.mockResolvedValueOnce({
-        text: "Petra sagte, das Budget sei freigegeben.",
+        text: JSON.stringify({ answer: "Petra sagte, das Budget sei freigegeben.", basis: "meeting" }),
       });
       const response = await ask({
-        question: "Was wurde zum Budget gesagt?",
-        transcript: "Das Budget für Q4 ist freigegeben.",
+        question: "Und bis wann gilt das?",
+        transcript: "[0:10] (Mikrofon · Alex) Das Budget für Q4 ist freigegeben.",
+        state: { questions: [], actions: [], decisions: ["Budget für Q4 ist freigegeben"], terms: [] },
+        thread: [{ question: "Wer ist Petra?", answer: "Die Finanzchefin." }],
+        meeting: { title: "Budgetrunde", me: "Alex", mic: "self" },
       });
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({
         answer: "Petra sagte, das Budget sei freigegeben.",
+        basis: "meeting",
       });
-      const prompt =
-        client.models.generateContent.mock.calls[0][0].contents[0].parts[0].text;
+      const prompt = sent();
       expect(prompt).toContain("Das Budget für Q4 ist freigegeben.");
-      expect(prompt).toContain("Was wurde zum Budget gesagt?");
-      // It must decline rather than invent when the transcript is silent.
-      expect(prompt).toMatch(/rate nicht|nicht hergibt/);
+      expect(prompt).toContain("Frage: Und bis wann gilt das?");
+      // The notes and the earlier exchange are what make a follow-up answerable.
+      expect(prompt).toContain("E1: Budget für Q4 ist freigegeben");
+      expect(prompt).toContain("Frage: Wer ist Petra?\nAntwort: Die Finanzchefin.");
+      expect(prompt).toContain("Budgetrunde");
+      expect(prompt).toContain("unter „Alex“");
+      // It may answer from its own knowledge, but never invent what was said.
+      expect(prompt).toContain("aus deinem Wissen");
+      expect(prompt).toMatch(/rate nicht, was gesagt wurde/);
     });
 
-    it("refuses a question with no transcript behind it", async () => {
-      expect((await ask({ question: "Und?", transcript: "" })).status).toBe(400);
-      expect(
-        (await ask({ question: "", transcript: "Etwas wurde gesagt." })).status,
-      ).toBe(400);
+    it("answers a general question before anything was said, but not an empty one", async () => {
+      client.models.generateContent.mockResolvedValueOnce({
+        text: JSON.stringify({ answer: "Gewinn vor Zinsen, Steuern und Abschreibungen.", basis: "general" }),
+      });
+      const response = await ask({ question: "Was heißt EBITDA?", transcript: "" });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        answer: "Gewinn vor Zinsen, Steuern und Abschreibungen.",
+        basis: "general",
+      });
+      expect((await ask({ question: "", transcript: "Etwas wurde gesagt." })).status).toBe(400);
+      expect(client.models.generateContent).toHaveBeenCalledTimes(1);
     });
 
-    it("only sends the tail of a long meeting as context", async () => {
+    it("only sends the tail of a long meeting as context and accepts a plain-text answer", async () => {
       client.models.generateContent.mockResolvedValueOnce({ text: "ok" });
-      const long = "x".repeat(40_000);
-      await ask({ question: "Was?", transcript: long });
-      const prompt =
-        client.models.generateContent.mock.calls[0][0].contents[0].parts[0].text;
-      expect(prompt.length).toBeLessThan(long.length);
+      const long = "a".repeat(28_000) + "z".repeat(12_000);
+      const response = await ask({ question: "Was?", transcript: long });
+      expect(await response.json()).toEqual({ answer: "ok" });
+      // Exactly the last 12,000 characters, nothing older.
+      expect(sent()).toContain("z".repeat(12_000));
+      expect(sent()).not.toContain("a".repeat(8));
+      // A bare value is the answer itself, not an empty one.
+      client.models.generateContent.mockResolvedValueOnce({ text: "42" });
+      expect(await (await ask({ question: "Wie viel ist 6 mal 7?", transcript: "" })).json()).toEqual({ answer: "42" });
     });
 
-    it("returns proactive prompts alongside the running state", async () => {
+    it("merges what the newly said part changes into the notes it was sent", async () => {
+      client.models.generateContent.mockResolvedValueOnce({
+        text: JSON.stringify({
+          prompts: ["Termin für die Migration klären"],
+          questions: ["Kostenschätzung bis Freitag?"],
+          actions: ["Alex schickt die Folien."],
+          decisions: [],
+          terms: [{ term: "SLO", explanation: "Zielvorgabe für Verfügbarkeit." }],
+          resolved: ["F1"],
+        }),
+      });
+      const response = await insights({
+        transcript: "[12:00] (Systemaudio · Petra) Wir reden über SLOs.",
+        before: "[11:40] (Mikrofon · Alex) Das Protokoll übernehme ich.",
+        live: "[12:20] (Systemaudio · Petra) Und dann",
+        state: {
+          questions: ["Wer übernimmt das Protokoll?"],
+          actions: ["Alex schickt die Folien"],
+          decisions: ["Start im Januar"],
+          terms: [],
+        },
+        meeting: { me: "Alex", mic: "device" },
+      });
+      expect(response.status).toBe(200);
+      // The answered question leaves, the repeated commitment is not doubled, the rest stays.
+      expect(await response.json()).toEqual({
+        prompts: ["Termin für die Migration klären"],
+        questions: ["Kostenschätzung bis Freitag?"],
+        actions: ["Alex schickt die Folien"],
+        decisions: ["Start im Januar"],
+        terms: [{ term: "SLO", explanation: "Zielvorgabe für Verfügbarkeit." }],
+      });
+      const prompt = sent();
+      expect(prompt).toContain("F1: Wer übernimmt das Protokoll?");
+      expect(prompt).toContain("Z1: Alex schickt die Folien");
+      expect(prompt).toContain('Neuer Abschnitt:\n"""\n[12:00] (Systemaudio · Petra) Wir reden über SLOs.\n"""');
+      expect(prompt).toContain("Das Protokoll übernehme ich.");
+      expect(prompt).toContain("Und dann");
+      expect(prompt).toContain("vom Gerät von Alex");
+      expect(prompt).toContain("resolved");
+    });
+
+    it("gives an older client that sends only a transcript complete notes", async () => {
       client.models.generateContent.mockResolvedValueOnce({
         text: JSON.stringify({
           prompts: ["Termin für die Migration klären"],
           questions: ["Kostenschätzung bis Freitag?"],
           actions: [],
           decisions: [],
-          terms: [{ term: "SLO", explanation: "Zielvorgabe für Verfügbarkeit." }],
+          terms: [],
+          resolved: ["F1"],
         }),
       });
       const response = await insights({ transcript: "Wir reden über SLOs." });
@@ -389,22 +455,28 @@ describe("analysis endpoints", () => {
         prompts: ["Termin für die Migration klären"],
         questions: ["Kostenschätzung bis Freitag?"],
       });
-      expect(
-        client.models.generateContent.mock.calls[0][0].contents[0].parts[0].text,
-      ).toContain("prompts");
+      expect(sent()).toContain("(noch leer)");
     });
 
-    it("returns empty lists rather than failing on unusable model output", async () => {
-      client.models.generateContent.mockResolvedValueOnce({ text: "not json" });
-      const response = await insights({ transcript: "Etwas." });
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({
+    it("keeps the notes it was sent rather than failing on unusable model output", async () => {
+      client.models.generateContent
+        .mockResolvedValueOnce({ text: "not json" })
+        .mockResolvedValueOnce({ text: "not json" });
+      const empty = await insights({ transcript: "Etwas." });
+      expect(empty.status).toBe(200);
+      expect(await empty.json()).toEqual({
         prompts: [],
         questions: [],
         actions: [],
         decisions: [],
         terms: [],
       });
+      const kept = await insights({
+        transcript: "Etwas.",
+        state: { questions: [], actions: [], decisions: ["Start im Januar"], terms: [] },
+      });
+      expect((await kept.json()).decisions).toEqual(["Start im Januar"]);
+      expect((await insights({ transcript: "" })).status).toBe(400);
     });
   });
 

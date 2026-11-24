@@ -24,6 +24,8 @@ export interface ProcessingJob extends ProcessingJobView {
   requireNewBatch?:boolean;
   preferences:string; step:'prepare'|'analyze'|'export'|'publish'; failures:number; polls:number;
   lease?:string; leaseUntil?:number;
+  /** First refusal of the current streak; set only while the server retries on its own. */
+  waitingSince?:number;
 }
 export interface ProcessingIO {
   load(job: Pick<ProcessingJob,'owner'|'googleSub'|'refs'>): Promise<{report:ReportData;revision:string;indexRevision:string}>;
@@ -56,6 +58,25 @@ export const jobKey=(owner:string,id:string)=>createHash('sha256').update(`${own
 export const publicJob=(j:ProcessingJob):ProcessingJobView=>({reportId:j.reportId,storage:processingStorage(j.refs),state:j.state,message:j.message,attempts:j.attempts,updatedAt:j.updatedAt,...(j.error?{error:j.error}:{}),...(j.warning?{warning:j.warning}:{})});
 const messages:Record<ProcessingJobView['state'],string>={queued:'Verarbeitung ist gesichert.',transcribing:'Transkript wird vorbereitet …',analyzing:'Bericht wird erstellt …',exporting:'Bericht wird im Meeting-Archiv gesichert …',review:'Sprecher prüfen oder Prüfung überspringen.',done:'Fertig.',blocked:'Bitte den verbundenen Speicherdienst oder den Auftrag prüfen.',error:'Verarbeitung fehlgeschlagen.'};
 const validId=(id:unknown):id is string=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,200}$/.test(id);
+/** A provider that refuses work (429/503: quota, spend cap, overload) has done
+ * none, so retrying is free and has its own clock instead of the failure
+ * budget. The job backs off while still shown as running; after half an hour it
+ * is shown as not running, so the meeting stays editable and deletable, while an
+ * hourly task resumes it for up to one monthly quota cycle. Every other
+ * temporary failure may have cost a generation and keeps its eight attempts. */
+const WAITING_PARK_MS=30*60000,WAITING_RETRY_SECONDS=3600,WAITING_LIMIT_MS=35*86400000;
+const waiting=(j:ProcessingJob)=>j.state==='error'&&j.waitingSince!==undefined;
+const owned=(j:ProcessingJob)=>processingActive(j)||waiting(j);
+const resumed:Record<ProcessingJob['step'],ProcessingJobView['state']>={prepare:'transcribing',analyze:'analyzing',export:'exporting',publish:'exporting'};
+/** Operator log only: the provider's own reason for a refusal, never the public job. */
+function refusalReason(e:unknown){
+  try{
+    const raw=e instanceof Error?String(e.message):'';
+    let reason=raw;
+    try{const body=JSON.parse(raw)?.error;const named=[body?.status,body?.message].filter(part=>typeof part==='string').join(': ');if(named)reason=named;}catch{/* not a JSON provider body */}
+    return reason.replace(/\s+/g,' ').slice(0,300);
+  }catch{return '';}
+}
 const providerAware=(req:express.Request)=>req.get('X-CheatMeet-Storage')==='microsoft';
 export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
   const o={...runtimeOptions(),...options} as ProcessingOptions;
@@ -122,7 +143,7 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
   };
   const send=async(j:ProcessingJob,delay=0)=>{
     lists.delete(j.owner); // Also invalidate terminal transitions (no enqueue).
-    if(processingActive(j))await o.enqueue({key:j.key,run:j.run,seq:j.seq},delay);
+    if(owned(j))await o.enqueue({key:j.key,run:j.run,seq:j.seq},delay);
   };
   router.get('/processing/config',(_req,res)=>res.json({enabled:o.enabled()}));
   // Worker route MUST precede the report-id route; browser Firebase tokens never authenticate here.
@@ -132,15 +153,19 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
       const task=req.body as Task;
       if(!task||!validId(task.key)||!validId(task.run)||!Number.isSafeInteger(task.seq)||task.seq<0)throw new ProcessingError(400,'Ungültiger Auftrag.');
       let j=await o.store.get(task.key);
-      if(!j||j.run!==task.run||!processingActive(j)){res.json({ok:true});return;}
+      if(!j||j.run!==task.run||!owned(j)){res.json({ok:true});return;}
       if(j.seq!==task.seq){await send(j);res.json({ok:true});return;}
       const lease=randomUUID();
-      j=await o.store.mutate(task.key,c=>c&&c.run===task.run&&c.seq===task.seq&&processingActive(c)&&(!c.leaseUntil||c.leaseUntil<=now())?{...c,lease,leaseUntil:now()+240000,attempts:c.attempts+1,updatedAt:stamp()}:undefined,meta);
+      // A waiting job is processing again for the length of this attempt.
+      j=await o.store.mutate(task.key,c=>c&&c.run===task.run&&c.seq===task.seq&&owned(c)&&(!c.leaseUntil||c.leaseUntil<=now())?{...c,...(waiting(c)?{state:resumed[c.step],message:messages[resumed[c.step]]}:{}),lease,leaseUntil:now()+240000,attempts:c.attempts+1,updatedAt:stamp()}:undefined,meta);
       if(!j||j.lease!==lease){throw new ProcessingError(503,'Auftrag wird bereits verarbeitet.');}
       lists.delete(j.owner);
       const claimed=j;
       let patch:Partial<ProcessingJob>;
       let delay=0;
+      // asking: the error came out of the summary call itself. spent: the summary
+      // was paid for, so nothing later in this attempt is a free refusal.
+      let asking=false,spent=false;
       try {
         await withProcessingBudget(200000, async()=>{
         // Every paid/result stage first probes its durable Drive checkpoint.
@@ -177,7 +202,9 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
             if(!report)throw new ProcessingError(422,'Gesichertes Transkript fehlt.');
             const source=await o.io.load(j);
             if(source.revision!==j.revision||source.indexRevision!==j.indexRevision)throw new ProcessingError(409,'Der Bericht wurde inzwischen geändert.',true);
+            asking=true;
             const analysis=await o.analyze(report.transcription,j.preferences,j);
+            asking=false;spent=true;
             result=withCalendarFreshness(report,{...report,...analysis,title:report.title.trim()||analysis.title,suggestedTitle:analysis.title,transcription:report.transcription,status:'completed',summaryNeedsRefresh:false,error:'',updatedAt:stamp()});
             await o.io.checkpoint(j,'analyzed',result);
           }
@@ -198,20 +225,34 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
           patch={state:'done'};
         }
         });
-        patch={...patch!,failures:0,error:undefined};
+        patch={...patch!,failures:0,error:undefined,waitingSince:undefined};
       }catch(e){
         const status=(e as {status?:number}).status;
         const blocked=e instanceof ProcessingError&&e.blocked||status===401||status===403||status===409;
         const permanent=blocked||!!status&&status>=400&&status<500&&![408,429].includes(status);
-        const failures=j.failures+1;
-        console.warn(JSON.stringify({event:'processing_failure',reportId:j.reportId,step:j.step,status:status||null,name:e instanceof Error?e.name:'unknown',attempt:failures}));
-        const message=e instanceof ProcessingError?e.message
-          : permanent?`Der KI-Dienst hat den Auftrag abgelehnt (Status ${status}). Bitte die Konfiguration prüfen.`
+        // 429/503: a service refused before doing any work. Not once the summary
+        // is paid for: a storage refusal after it would otherwise pay again on
+        // every retry without ever using up the failure budget.
+        const refused=!permanent&&!spent&&(status===429||status===503);
+        const failures=j.failures+(refused?0:1);
+        const since=refused?j.waitingSince??now():j.waitingSince;
+        const waited=refused?now()-since!:0;
+        const expired=refused&&waited>=WAITING_LIMIT_MS;
+        const stopped=permanent||expired||failures>=8;
+        const parked=refused&&!stopped&&waited>=WAITING_PARK_MS;
+        console.warn(JSON.stringify({event:'processing_failure',reportId:j.reportId,step:j.step,status:status||null,name:e instanceof Error?e.name:'unknown',attempt:failures,attempts:j.attempts,...(refused?{reason:refusalReason(e),waitedSeconds:Math.round(waited/1000),waiting:parked}:{})}));
+        const service=asking?'Der KI-Dienst':'Ein angebundener Dienst';
+        const cause=e instanceof ProcessingError?e.message:`${service} nimmt derzeit keine Aufträge an (Kontingent erschöpft oder überlastet).`;
+        const message=parked?`${cause} Der Server versucht es stündlich automatisch weiter; die gesicherten Schritte bleiben erhalten.`
+          : expired?`${cause} Nach 35 Tagen ohne Erfolg wurde das automatische Wiederholen beendet; die gesicherten Schritte bleiben erhalten.`
+          : e instanceof ProcessingError?e.message
+          : permanent?`${service} hat den Auftrag abgelehnt (Status ${status}). Bitte die Konfiguration prüfen.`
           :'Vorübergehender Dienstfehler. Die gesicherten Schritte bleiben erhalten.';
-        patch={failures,error:message,state:blocked?'blocked':permanent||failures>=8?'error':j.state};
-        delay=Math.min(900,10*2**failures);
+        patch={failures,error:message,state:blocked?'blocked':stopped||parked?'error':j.state,waitingSince:stopped?undefined:since,
+          ...(parked?{message:'Wartet auf den Dienst; der Server versucht es automatisch weiter.'}:refused&&!stopped?{message:'Dienst ausgelastet oder Kontingent erschöpft. Neuer Versuch folgt automatisch …'}:{})};
+        delay=parked?WAITING_RETRY_SECONDS:refused?Math.min(900,Math.max(20,Math.round(waited/1000))):Math.min(900,10*2**failures);
       }
-      const next=await o.store.mutate(task.key,c=>c&&c.run===claimed.run&&c.lease===lease?{...c,...patch,seq:c.seq+1,lease:undefined,leaseUntil:undefined,message:messages[patch.state||c.state],updatedAt:stamp()}:undefined,meta);
+      const next=await o.store.mutate(task.key,c=>c&&c.run===claimed.run&&c.lease===lease?{...c,...patch,seq:c.seq+1,lease:undefined,leaseUntil:undefined,message:patch.message??messages[patch.state||c.state],updatedAt:stamp()}:undefined,meta);
       if(next)await send(next,delay);
       res.json({ok:true});
     }catch(e){fail(res,e);}
@@ -270,8 +311,13 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
     const sameIntent=(current:ProcessingJob)=>current.analyze===b.analyze
       &&(current.analyze&&current.retranscribe)===(b.analyze&&b.retranscribe===true)
       &&(current.analyze&&current.regenerate===true)===(b.analyze&&b.regenerate===true);
+    // A plain restart names no transcription option. For a run whose paid full
+    // transcript is already checkpointed it means "continue": a fresh run would
+    // summarise the live text and leave the paid transcript unused.
+    const keepsTranscript=(current:ProcessingJob)=>b.analyze&&b.retranscribe===undefined&&b.regenerate!==true
+      &&current.analyze&&current.retranscribe&&current.step!=='prepare';
     const assertIntent=(current:ProcessingJob)=>{
-      if(!sameIntent(current))throw new ProcessingError(409,'Dieses Meeting wird bereits mit anderen Optionen verarbeitet. Bitte das Ende der Verarbeitung abwarten.',true);
+      if(!sameIntent(current)&&!keepsTranscript(current))throw new ProcessingError(409,'Dieses Meeting wird bereits mit anderen Optionen verarbeitet. Bitte das Ende der Verarbeitung abwarten.',true);
     };
     assertSource(existing);
     const reuse=async(requireIntent=false)=>{
@@ -293,7 +339,11 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
       const canonical=(r:ReportData)=>JSON.stringify(sorted(toArchive(r,'')));
       if(exported&&canonical(exported)===canonical(source.report)){res.status(202).json({job:publicJob(await reuse())});return;}
     }
-    const same=existing&&sameIntent(existing)&&['blocked','error','review'].includes(existing.state)&&existing.revision===source.revision&&existing.indexRevision===source.indexRevision;
+    const sameSource=existing&&['blocked','error','review'].includes(existing.state)&&existing.revision===source.revision&&existing.indexRevision===source.indexRevision;
+    // "Checkpointed" is read, not assumed: a run whose transcript file is gone
+    // could only stop again, so it is replaced by a run on the saved text. A
+    // failed read is not "gone": it fails this request instead.
+    const same=sameSource&&(sameIntent(existing)||keepsTranscript(existing)&&!!await o.io.readCheckpoint(existing,'prepared'));
     if(b.analyze&&b.retranscribe===true){
       const eligibility=await fullPassEligibility(a.uid,source.report);
       const resumeUsed=same&&existing.state!=='review'&&eligibility.state==='used';
@@ -307,7 +357,7 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
       if(c&&processingActive(c)){assertIntent(c);return undefined;}
       if(c&&c.run!==existing?.run)throw new ProcessingError(409,'Der Auftrag wurde inzwischen geändert. Bitte erneut versuchen.',true);
       // Same-revision retries retain paid/result checkpoints and immutable run.
-      return same&&c?.run===existing.run?{...c,state:'queued',message:messages.queued,error:undefined,failures:0,seq:c.seq+1,lease:undefined,leaseUntil:undefined,updatedAt:stamp()}:fresh;
+      return same&&c?.run===existing.run?{...c,state:'queued',message:messages.queued,error:undefined,failures:0,waitingSince:undefined,seq:c.seq+1,lease:undefined,leaseUntil:undefined,updatedAt:stamp()}:fresh;
     },meta);
     if(!next)throw new ProcessingError(503,'Auftrag konnte nicht gesichert werden.');
     await send(next);res.status(202).json({job:publicJob(next)});

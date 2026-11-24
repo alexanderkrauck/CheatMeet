@@ -103,7 +103,7 @@ over unambiguous live speaker names; uncertain matches keep neutral speaker labe
 Naming is optional and never pauses analysis or opens a mandatory review screen.
 Names can still be corrected in the transcript. Imports also use this batch path. "Only save in Drive" never starts
 paid ASR, even when the option is checked. Report speaker edits do not trigger ASR.
-Only transcript text goes to Gemini for new recordings; there is no automatic
+Only text goes to Gemini for new recordings, never audio; there is no automatic
 audio fallback when live transcription is empty.
 
 The old `liveTranscription.ts`/`segmentCapture.ts`/`transcriptAssembler.ts` and
@@ -111,6 +111,26 @@ The old `liveTranscription.ts`/`segmentCapture.ts`/`transcriptAssembler.ts` and
 recording path. Existing reports retain their saved transcript. Analysis routes
 still authenticate Firebase identity and clean up Gemini files in `finally`.
 The shared transcription types/helpers remain dependency-free and isomorphic.
+
+**Live notes and the question box** (`/insights` and `/ask` in
+`server/analysis.ts`, `src/lib/insightRefresh.ts`, `LiveMeeting.tsx`). The notes
+of a running meeting (questions put to the user, their commitments, decisions,
+suggestions, jargon) are updated, never regenerated. The client keeps them per
+meeting and sends only finished speech that was not evaluated yet, with a little
+context, the notes so far and who the user is (`meetingContext`). The model
+returns changes plus `resolved` labels (F1/Z1/E1/V1); the server merges
+(`applyInsightUpdate`, `shared/analysis.ts`) and answers with the full notes, so
+a cached older client that sends just a transcript still works. The unit is the
+provider turn, so a later speaker revision does not resend speech; what a dropped
+connection left unfinished counts as said as soon as that source speaks again on
+a new connection. A request carries at most the last
+12,000 characters, and a model answer that cannot be read counts as "nothing
+new" (that speech is skipped, not asked again). The question box answers
+anything; meeting questions use the notes and the last 12,000 characters, and an
+answer carries a `basis` (meeting/general/both) when the model supplies one,
+which the UI shows. It deliberately does not read the whole transcript:
+whole-meeting questions belong to the user's own assistant over MCP, which
+`AssistantGuide` promotes on the recording screen and in settings.
 
 **MCP access is a separate, read-only surface** (`server/mcp/`, full description in
 `MCP_IMPLEMENTATION.md`). It is stateless Streamable HTTP at `/api/mcp` with its
@@ -146,8 +166,13 @@ After audio + transcript JSON upload and job acceptance, the tab can close.
 `src/lib/pipeline.ts` retains the local fallback for unconfigured development;
 `JobProgress` guards only unfinished browser-owned work. Polling restores job
 status and final/review reports after reload/on other devices. A revoked Drive
-grant pauses processing without signing the user out of Firebase. See
-`SERVER_PROCESSING.md` for runtime bindings and recovery.
+grant pauses processing without signing the user out of Firebase. A provider
+refusal (429/503: quota, spend cap, overload) does not count as a failure: it is
+retried on its own clock, parked as not running after about half an hour and
+resumed hourly for up to 35 days. Every other temporary failure keeps the
+eight-attempt budget, and so does a refusal after the summary of that attempt was
+already paid for. A plain restart continues a stopped run whose paid full
+transcript is checkpointed. See `SERVER_PROCESSING.md` for runtime bindings and recovery.
 
 **PWA**: `vite.config.ts` emits `sw.js` at build time with a content-hashed cache name. Only the public app shell is cached; `/api/`, `/__/` (Firebase auth helpers), cross-origin requests, and all user media are excluded by design. `tests/pwa.integration.mjs` runs the emitted worker in a `vm` sandbox and asserts these exclusions, so changing the caching rules requires updating that test.
 

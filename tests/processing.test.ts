@@ -362,3 +362,258 @@ it('preserves reviewed final import speech without reading the paid batch job ag
   expect(batch).not.toHaveBeenCalled();
   expect((await h.call('/processing/meeting-1')).body.job.state).toBe('analyzing');
 });
+
+// A provider that refuses work (quota, spend cap, overload) must not hand the
+// meeting back to the browser: the server keeps it and resumes on its own.
+const refusal=(status=429)=>Object.assign(Error(JSON.stringify({error:{code:status,status:'RESOURCE_EXHAUSTED',message:'Your project has exceeded its monthly spending cap.'}})),{name:'ApiError',status});
+const analysed={title:'KI Titel',summary:'Zusammenfassung',transcription:report.transcription,todos:[],takeaways:[]};
+/** A job at its summary step, with a clock the test moves along the server's own schedule. */
+async function atAnalysis(){
+  // The store expires jobs against the real clock, so the test clock starts there.
+  let time=Date.now();
+  const h=await setup({now:()=>time});
+  const attempt=async()=>{await h.call('/processing/worker',h.queue.mock.calls.at(-1)![0],'worker');};
+  const state=async()=>(await h.call('/processing/meeting-1')).body.job.state as string;
+  const elapse=(seconds:number)=>{time+=seconds*1000;};
+  /** Runs the scheduled attempts, each after the delay the server asked for, until the job is no longer shown as running. */
+  const untilNotRunning=async()=>{for(let n=0;n<30;n++){await attempt();if(await state()==='error')return;elapse(h.queue.mock.calls.at(-1)![1]||0);}throw Error('still running');};
+  await h.call('/processing/meeting-1',{report,analyze:true});
+  await attempt();
+  return {...h,attempt,state,elapse,untilNotRunning};
+}
+it.each([429,503])('keeps a job the provider refused (%s) and finishes it without a browser once the provider accepts again',async status=>{
+  const h=await atAnalysis();
+  h.analyze.mockRejectedValue(refusal(status));
+  await h.attempt();
+  // The first half hour backs off as a running job, exactly like a short outage.
+  expect(await h.state()).toBe('analyzing');
+  expect(h.queue.mock.calls.at(-1)![1]).toBe(20);
+  h.elapse(20);
+  await h.untilNotRunning();
+  const parked=(await h.call('/processing/meeting-1')).body.job;
+  // Then it is no longer shown as running, so the meeting stays editable and deletable.
+  expect(parked.state).toBe('error');
+  expect(parked.error).toContain('automatisch weiter');
+  expect(JSON.stringify(parked)).not.toContain('spending cap');
+  expect(h.queue.mock.calls.at(-1)![1]).toBe(3600);
+  const refused=h.analyze.mock.calls.length;
+  expect(refused).toBe(9);
+  h.elapse(3600);await h.attempt();
+  expect(h.analyze).toHaveBeenCalledTimes(refused+1);
+  expect(await h.state()).toBe('error');
+  expect(h.queue.mock.calls.at(-1)![1]).toBe(3600);
+  h.analyze.mockResolvedValue(analysed);
+  h.elapse(3600);
+  for(let n=0;n<3;n++)await h.attempt();
+  const done=(await h.call('/processing/meeting-1')).body;
+  expect(done.job.state).toBe('done');
+  expect(done.job.error).toBeUndefined();
+  expect(done.report.summary).toBe('Zusammenfassung');
+  expect(h.analyze).toHaveBeenCalledTimes(refused+2);
+});
+it('stops waiting for a refusing provider after 35 days and still accepts a manual restart',async()=>{
+  const h=await atAnalysis();
+  h.analyze.mockRejectedValue(refusal());
+  await h.untilNotRunning();
+  h.elapse(34*86400);await h.attempt();
+  expect((await h.call('/processing/meeting-1')).body.job.error).toContain('automatisch weiter');
+  const scheduled=h.queue.mock.calls.length;
+  h.elapse(86400);await h.attempt();
+  const stopped=(await h.call('/processing/meeting-1')).body.job;
+  expect(stopped.state).toBe('error');
+  expect(stopped.error).toContain('35 Tagen');
+  expect(stopped.error).not.toContain('automatisch weiter');
+  expect(h.queue).toHaveBeenCalledTimes(scheduled);
+  h.analyze.mockResolvedValue(analysed);
+  expect((await h.call('/processing/meeting-1',{report,analyze:true})).body.job.state).toBe('queued');
+  for(let n=0;n<3;n++)await h.attempt();
+  expect(await h.state()).toBe('done');
+});
+it('restarts a waiting job at once on request and restarts its waiting clock',async()=>{
+  const h=await atAnalysis();
+  h.analyze.mockRejectedValue(refusal());
+  await h.untilNotRunning();
+  const run=h.queue.mock.calls.at(-1)![0].run;
+  h.elapse(35*86400);
+  expect((await h.call('/processing/meeting-1',{report,analyze:true})).body.job.state).toBe('queued');
+  expect(h.queue.mock.calls.at(-1)![0].run).toBe(run);
+  expect(h.queue.mock.calls.at(-1)![1]).toBeFalsy();
+  await h.untilNotRunning();
+  expect((await h.call('/processing/meeting-1')).body.job.error).toContain('automatisch weiter');
+  expect(h.queue.mock.calls.at(-1)![1]).toBe(3600);
+});
+it('lets the owner delete a waiting meeting; its scheduled attempt then does nothing',async()=>{
+  const h=await atAnalysis();
+  h.analyze.mockRejectedValue(refusal());
+  await h.untilNotRunning();
+  const attempts=h.analyze.mock.calls.length;
+  expect((await h.call('/processing/meeting-1/forget',{})).status).toBe(200);
+  h.elapse(3600);await h.attempt();
+  expect(h.analyze).toHaveBeenCalledTimes(attempts);
+});
+it('keeps the eight attempts for failures that may have cost a generation, whatever refusals come in between',async()=>{
+  const h=await atAnalysis();
+  h.analyze.mockRejectedValue(refusal());
+  await h.untilNotRunning();
+  // The provider answers again, but now times out: resumed as a running job with the normal short retries.
+  h.analyze.mockRejectedValueOnce(Error('timeout'));
+  h.elapse(3600);await h.attempt();
+  expect(await h.state()).toBe('analyzing');
+  expect(h.queue.mock.calls.at(-1)![1]).toBe(20);
+  for(let n=0;n<6;n++){
+    h.analyze.mockRejectedValueOnce(refusal()).mockRejectedValueOnce(Error('timeout'));
+    await h.attempt();await h.attempt();
+  }
+  const scheduled=h.queue.mock.calls.length;
+  h.analyze.mockRejectedValueOnce(Error('timeout'));
+  await h.attempt();
+  const stopped=(await h.call('/processing/meeting-1')).body.job;
+  expect(stopped.state).toBe('error');
+  expect(stopped.error).not.toContain('automatisch weiter');
+  expect(h.queue).toHaveBeenCalledTimes(scheduled);
+});
+it('logs why the provider refused, but never shows it in the public job',async()=>{
+  const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+  try{
+    const h=await atAnalysis();
+    h.analyze.mockRejectedValueOnce(refusal());
+    await h.attempt();
+    const logged=warn.mock.calls.map(call=>String(call[0])).find(line=>line.includes('processing_failure'))!;
+    expect(JSON.parse(logged)).toMatchObject({status:429,attempt:0,attempts:2,waitedSeconds:0,waiting:false,reason:'RESOURCE_EXHAUSTED: Your project has exceeded its monthly spending cap.'});
+    expect(JSON.stringify((await h.call('/processing/meeting-1')).body)).not.toContain('spending cap');
+  }finally{warn.mockRestore();}
+});
+it('names the AI service only when the summary call itself failed',async()=>{
+  const failing=(status:number)=>Object.assign(Error('unavailable'),{status});
+  const text=async(h:{call:(path:string)=>Promise<{body:any}>})=>(await h.call('/processing/meeting-1')).body.job.error as string;
+  const ai=await atAnalysis();
+  ai.analyze.mockRejectedValue(refusal());
+  await ai.untilNotRunning();
+  expect(await text(ai)).toMatch(/^Der KI-Dienst nimmt derzeit keine Aufträge an .+ stündlich automatisch weiter/);
+  // The archive refuses before the summary is asked for.
+  const archive=await atAnalysis();
+  archive.io.readCheckpoint.mockRejectedValue(failing(503));
+  await archive.untilNotRunning();
+  expect(await text(archive)).toMatch(/^Ein angebundener Dienst nimmt derzeit keine Aufträge an .+ stündlich automatisch weiter/);
+  expect(archive.analyze).not.toHaveBeenCalled();
+  const missing=await atAnalysis();
+  missing.io.readCheckpoint.mockRejectedValue(failing(404));
+  await missing.attempt();
+  expect(await text(missing)).toBe('Ein angebundener Dienst hat den Auftrag abgelehnt (Status 404). Bitte die Konfiguration prüfen.');
+  const rejected=await atAnalysis();
+  rejected.analyze.mockRejectedValue(failing(400));
+  await rejected.attempt();
+  expect(await text(rejected)).toBe('Der KI-Dienst hat den Auftrag abgelehnt (Status 400). Bitte die Konfiguration prüfen.');
+});
+it('counts a storage refusal after a paid analysis against the eight attempts',async()=>{
+  const h=await atAnalysis();
+  const {ProcessingError}=await import('../server/processing');
+  // The summary is generated and billed, then the archive refuses to store it.
+  h.io.checkpoint.mockRejectedValue(new ProcessingError(503,'Google-Dienst derzeit nicht verfügbar.'));
+  for(let n=0;n<8;n++)await h.attempt();
+  const stopped=(await h.call('/processing/meeting-1')).body.job;
+  expect(stopped.state).toBe('error');
+  expect(stopped.error).not.toContain('automatisch weiter');
+  expect(h.analyze).toHaveBeenCalledTimes(8);
+  const scheduled=h.queue.mock.calls.length;
+  await h.attempt();
+  expect(h.analyze).toHaveBeenCalledTimes(8);
+  expect(h.queue).toHaveBeenCalledTimes(scheduled);
+});
+it('does not wait when a 503 means the job cannot continue',async()=>{
+  const h=await atAnalysis();
+  const {ProcessingError}=await import('../server/processing');
+  h.io.load.mockRejectedValueOnce(new ProcessingError(503,'Transkription ist nicht eingerichtet.',true));
+  const scheduled=h.queue.mock.calls.length;
+  await h.attempt();
+  const job=(await h.call('/processing/meeting-1')).body.job;
+  expect(job.state).toBe('blocked');
+  expect(job.error).not.toContain('automatisch');
+  expect(h.queue).toHaveBeenCalledTimes(scheduled);
+});
+it('ends a waiting job without paying when the meeting was edited meanwhile',async()=>{
+  const h=await atAnalysis();
+  h.analyze.mockRejectedValue(refusal());
+  await h.untilNotRunning();
+  const asked=h.analyze.mock.calls.length,scheduled=h.queue.mock.calls.length;
+  h.io.load.mockResolvedValue({report:structuredClone(report),revision:'source-v2',indexRevision:'index-v1'});
+  h.elapse(3600);await h.attempt();
+  expect(await h.state()).toBe('blocked');
+  expect(h.analyze).toHaveBeenCalledTimes(asked);
+  expect(h.queue).toHaveBeenCalledTimes(scheduled);
+});
+it('refuses to delete a waiting meeting while its hourly attempt is running',async()=>{
+  const h=await atAnalysis();
+  h.analyze.mockRejectedValue(refusal());
+  await h.untilNotRunning();
+  let reject!:(error:unknown)=>void;
+  h.analyze.mockImplementationOnce(()=>new Promise<never>((_resolve,fail)=>{reject=fail;}));
+  h.elapse(3600);
+  const running=h.attempt();
+  await vi.waitFor(()=>expect(reject).toBeTypeOf('function'));
+  expect((await h.call('/processing/meeting-1/forget',{})).status).toBe(409);
+  reject(refusal());await running;
+  expect((await h.call('/processing/meeting-1/forget',{})).status).toBe(200);
+});
+/** A run that paid for the full transcript and then stopped at its summary. */
+async function stoppedAfterFullTranscript(){
+  const speech={provider:'assemblyai' as const,phase:'final' as const,languages:['de'],turns:[{id:'batch:0',speaker:'batch:A',text:'Der vollständige Text.',startMs:0,endMs:1000,final:true}],speakerNames:{}};
+  const batch=vi.fn(async()=>speech);
+  const retranscription=vi.fn(async()=>({state:'available' as const,message:'Ein Durchlauf ist verfügbar.'}));
+  const h=await setup({batch,retranscription});
+  h.io.load.mockResolvedValue({report:{...report,rawAudioUrl:'audio',transcriptionOrigin:'live',speech:{...speech,phase:'live',turns:[]}},revision:'source-v1',indexRevision:'index-v1'});
+  const attempt=async()=>{await h.call('/processing/worker',h.queue.mock.calls.at(-1)![0],'worker');};
+  await h.call('/processing/meeting-1',{report,analyze:true,retranscribe:true});
+  await attempt();
+  h.analyze.mockRejectedValue(Error('offline'));
+  for(let n=0;n<8;n++)await attempt();
+  expect((await h.call('/processing/meeting-1')).body.job.state).toBe('error');
+  h.analyze.mockResolvedValue(analysed);
+  return {...h,attempt,batch,retranscription,run:h.queue.mock.calls.at(-1)![0].run as string};
+}
+it('continues a stopped run on its paid full transcript when restarted without options',async()=>{
+  const h=await stoppedAfterFullTranscript();
+  // The restart card of the report page names no transcription option.
+  expect((await h.call('/processing/meeting-1',{report,analyze:true,regenerate:false})).status).toBe(202);
+  expect(h.queue.mock.calls.at(-1)![0].run).toBe(h.run);
+  for(let n=0;n<3;n++)await h.attempt();
+  const finished=(await h.call('/processing/meeting-1')).body;
+  expect(finished.job.state).toBe('done');
+  expect(finished.report.summary).toBe('Zusammenfassung');
+  expect(h.batch).toHaveBeenCalledTimes(1);
+  expect(h.retranscription).toHaveBeenCalledTimes(1);
+  // Eight failed summaries of the stopped run, then exactly one more.
+  expect(h.analyze).toHaveBeenCalledTimes(9);
+  expect(h.analyze).toHaveBeenLastCalledWith(expect.stringContaining('Der vollständige Text.'),'',expect.objectContaining({reportId:report.id}));
+});
+it('starts over on the saved text when the restart explicitly declines the full transcript',async()=>{
+  const h=await stoppedAfterFullTranscript();
+  expect((await h.call('/processing/meeting-1',{report,analyze:true,retranscribe:false})).status).toBe(202);
+  expect(h.queue.mock.calls.at(-1)![0].run).not.toBe(h.run);
+});
+it('does not continue a stopped run whose transcript file is gone or whose meeting was edited',async()=>{
+  const gone=await stoppedAfterFullTranscript();
+  gone.artifacts.delete('prepared');
+  expect((await gone.call('/processing/meeting-1',{report,analyze:true,regenerate:false})).status).toBe(202);
+  expect(gone.queue.mock.calls.at(-1)![0].run).not.toBe(gone.run);
+  const edited=await stoppedAfterFullTranscript();
+  const loaded=await edited.io.load();
+  edited.io.load.mockResolvedValue({...loaded,revision:'source-v2'});
+  expect((await edited.call('/processing/meeting-1',{report,analyze:true,regenerate:false})).status).toBe(202);
+  expect(edited.queue.mock.calls.at(-1)![0].run).not.toBe(edited.run);
+});
+it('fails the restart instead of starting over when the transcript file cannot be read',async()=>{
+  const h=await stoppedAfterFullTranscript();
+  const {ProcessingError}=await import('../server/processing');
+  const scheduled=h.queue.mock.calls.length;
+  // A temporary archive error is not a missing file: nothing may be replaced.
+  h.io.readCheckpoint.mockRejectedValueOnce(new ProcessingError(503,'Google-Dienst derzeit nicht verfügbar.'));
+  const failed=await h.call('/processing/meeting-1',{report,analyze:true,regenerate:false});
+  expect(failed.status).toBe(503);
+  expect(failed.body.error).toBe('Google-Dienst derzeit nicht verfügbar.');
+  expect(h.queue).toHaveBeenCalledTimes(scheduled);
+  expect((await h.call('/processing/meeting-1')).body.job.state).toBe('error');
+  // Once the archive answers again the same run continues.
+  expect((await h.call('/processing/meeting-1',{report,analyze:true,regenerate:false})).status).toBe(202);
+  expect(h.queue.mock.calls.at(-1)![0].run).toBe(h.run);
+});

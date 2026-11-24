@@ -881,6 +881,9 @@ export default function RecordPage() {
                   timer={formatTime(durationMs)}
                   startedAt={draft.report.date}
                   usage={{ meetingId: draft.report.id, storage: draft.report.home ? "microsoft" : "google" }}
+                  title={draft.report.title}
+                  sources={draft.report.captureSources}
+                  liveShare={liveShare}
                 />
               ) : (
                 <>

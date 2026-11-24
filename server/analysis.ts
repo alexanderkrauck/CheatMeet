@@ -23,17 +23,108 @@ import {
   type ConsentInput,
 } from "../shared/consent";
 import {
+  MAX_ASK_CHARS,
   MAX_ASSIST_CONTEXT_CHARS,
   MAX_FILE_BYTES,
   MAX_QUESTION_CHARS,
   MAX_SEGMENT_BYTES,
   MAX_TRANSCRIPT_CONTEXT_CHARS,
-  insightsSchema,
+  applyInsightUpdate,
+  askSchema,
+  insightNotes,
+  insightUpdateSchema,
   isAudioMimeType,
   reportSchema,
   validateAnalysis,
+  validateAskAnswer,
+  validateAskTurns,
+  validateInsightUpdate,
   validateInsights,
+  validateMeetingContext,
+  type AskTurn,
+  type MeetingContext,
+  type MeetingInsights,
 } from "../shared/analysis";
+
+const textOf = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** How the speaker labels of a live transcript read, and which voice the notes are for. */
+function speakerGuide(meeting: MeetingContext): string {
+  const me = meeting.me;
+  const lines = "Jede Zeile hat die Form [Zeit] (Quelle · Sprecher) Text.";
+  const remote = "Beiträge mit „Systemaudio“ stammen von den anderen Teilnehmenden des Online-Meetings.";
+  if (!me)
+    return meeting.mic === "device"
+      ? `${lines} Beiträge mit „Mikrofon“ kommen vom Gerät der aufnehmenden Person: in der Regel sie selbst, möglicherweise auch weitere Personen im selben Raum. ${remote}`
+      : `${lines} Welche Stimme der aufnehmenden Person gehört, steht nicht fest. Ordne ihr einen Beitrag nur zu, wenn es aus dem Gespräch eindeutig hervorgeht.`;
+  if (meeting.mic === "self")
+    return `${lines} ${me} nimmt auf und spricht über das Mikrofon; die eigenen Beiträge stehen im Transkript unter „${me}“.`;
+  if (meeting.mic === "device")
+    return `${lines} ${me} nimmt auf. Beiträge mit „Mikrofon“ kommen vom Gerät von ${me}: in der Regel ${me} selbst, möglicherweise auch weitere Personen im selben Raum. ${remote}`;
+  return `${lines} ${me} nimmt auf, aber welche Stimme ${me} ist, steht nicht fest. Ordne ${me} einen Beitrag nur zu, wenn der Sprecher so heißt, so angesprochen wird oder es aus dem Gespräch eindeutig hervorgeht.`;
+}
+
+/** The notes are updated from the newly said part only; the model returns changes. */
+function insightsPrompt(input: {
+  transcript: string;
+  before: string;
+  live: string;
+  state: MeetingInsights;
+  meeting: MeetingContext;
+}): string {
+  const me = input.meeting.me || "die aufnehmende Person";
+  return `Du führst während eines laufenden Meetings den Merkzettel für ${me}. Du bekommst den bisherigen Merkzettel und den neuen Gesprächsabschnitt und gibst nur zurück, was sich dadurch ändert.
+
+Wer spricht: ${speakerGuide(input.meeting)}${input.meeting.title ? `\nMeeting: „${input.meeting.title}“` : ""}
+
+Gib zurück:
+- questions (Kennung F): neue Fragen oder Bitten, die an ${me} gerichtet wurden und im neuen Abschnitt noch nicht beantwortet sind.
+- actions (Kennung Z): neue Zusagen und Aufgaben, die ${me} selbst übernommen hat. Aufgaben anderer gehören nicht dazu.
+- decisions (Kennung E): neue Entscheidungen und feste Vereinbarungen der Runde.
+- prompts (Kennung V): höchstens zwei Punkte, die ${me} jetzt ansprechen oder nachfragen sollte: ein Widerspruch, eine ungeklärte Zuständigkeit, ein fehlender Termin. Nur wenn es wirklich hilft.
+- terms: Fachbegriffe und Abkürzungen aus dem neuen Abschnitt mit einer knappen Erklärung, so wie sie im Gespräch gemeint sind. Kannst du einen internen Begriff nicht sicher erklären, lass ihn weg.
+- resolved: die Kennungen (zum Beispiel "F2" oder "V1") der Merkzettel-Punkte, die der neue Abschnitt erledigt: Frage beantwortet, Vorschlag angesprochen, Zusage erfüllt oder zurückgenommen, Entscheidung ersetzt.
+
+Regeln:
+- Wiederhole nichts, was schon auf dem Merkzettel steht, und erfinde nichts.
+- Lieber kein Punkt als ein belangloser: Begrüßung, Smalltalk und Technikprobleme gehören nicht auf den Merkzettel. Leere Listen sind der Normalfall.
+- Jeder Punkt ist ein kurzer, für sich verständlicher Satz: Namen statt „er“ oder „sie“, und der Termin, wenn einer genannt wurde.
+- Schreibe in der Sprache, in der im Meeting gesprochen wird.
+
+Merkzettel bisher:
+${insightNotes(input.state, me) || "(noch leer)"}
+${input.before ? `\nSchon ausgewertet (nur zum Verständnis, die Zeiten zeigen die Reihenfolge):\n"""\n${input.before}\n"""\n` : ""}
+Neuer Abschnitt:
+"""
+${input.transcript}
+"""${input.live ? `\n\nWird gerade gesagt (noch unvollständig, nur zum Verständnis):\n"""\n${input.live}\n"""` : ""}`;
+}
+
+/** The question box answers anything; it only must not invent what was said. */
+function askPrompt(input: {
+  question: string;
+  transcript: string;
+  state: MeetingInsights;
+  thread: AskTurn[];
+  meeting: MeetingContext;
+}): string {
+  const me = input.meeting.me || "die aufnehmende Person";
+  const notes = insightNotes(input.state, me, true);
+  return `Du unterstützt ${me} in einem laufenden Meeting. Beantworte die Frage direkt und knapp, ohne Einleitung, in der Sprache der Frage.
+
+- Geht es um das Meeting, antworte aus dem Merkzettel und dem Gesprächsausschnitt. Du siehst höchstens die letzten Minuten des Gesprächs, nicht unbedingt alles. Steht die Antwort dort nicht, sag das in einem Satz und rate nicht, was gesagt wurde. Nenne die Kennungen des Merkzettels (wie F1 oder Z2) nicht in der Antwort.
+- Alles andere beantwortest du aus deinem Wissen: einen Begriff erklären, eine Tatsache, eine Rechnung, eine Übersetzung, einen Formulierungs- oder Antwortvorschlag, eine Einschätzung. Das Meeting ist dabei der Zusammenhang.
+- "basis" sagt, woher die Antwort stammt: "meeting" aus dem Meeting, "general" aus deinem Wissen, "both" aus beidem.
+
+Wer spricht: ${speakerGuide(input.meeting)}${input.meeting.title ? `\nMeeting: „${input.meeting.title}“` : ""}
+${notes ? `\nMerkzettel:\n${notes}\n` : ""}
+Gesprächsausschnitt (letzte Minuten):
+"""
+${input.transcript || "(Es wurde noch nichts gesagt.)"}
+"""
+${input.thread.length ? `\nBisheriger Chat:\n${input.thread.map((turn) => `Frage: ${turn.question}\nAntwort: ${turn.answer}`).join("\n")}\n` : ""}
+Frage: ${input.question}`;
+}
 
 const keys = createRemoteJWKSet(
   new URL(
@@ -265,18 +356,16 @@ export function createAnalysisRouter(options: Options = {}) {
   /** Text-only assistant calls share auth, retry and context trimming. */
   async function assist<T>(
     req: express.Request,
-    read: (body: Record<string, string>) => { prompt: string; schema?: object },
+    read: (body: Record<string, unknown>, transcript: string) => { prompt: string; schema?: object },
     parse: (text: string) => T,
+    needsTranscript = true,
   ): Promise<T> {
     const owner = await authenticate(req);
-    const body = req.body as Record<string, string>;
-    const transcript = String(body.transcript || "").trim();
-    if (!transcript)
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+    const transcript = textOf(body.transcript).trim().slice(-MAX_ASSIST_CONTEXT_CHARS);
+    if (needsTranscript && !transcript)
       throw new RequestError(400, "Es liegt noch kein Transkript vor.");
-    const { prompt, schema } = read({
-      ...body,
-      transcript: transcript.slice(-MAX_ASSIST_CONTEXT_CHARS),
-    });
+    const { prompt, schema } = read(body, transcript);
     const client = getAi();
     const response = await withRetry(() =>
       generateMetered(client, {
@@ -385,46 +474,82 @@ Gib ein JSON-Objekt mit den Feldern ${CONSENT_ORDER.join(", ")} zurück.`;
     }
   });
 
-  // Answers a question using only what has been said so far. This is the live
-  // "cheat" during a meeting, so it must never stall on a long transcript.
+  // The question box of a running meeting. It answers anything: meeting
+  // questions from the notes and the recent part of the transcript (never the
+  // whole meeting, so it cannot stall on a long one), everything else from
+  // general knowledge, and it says which of the two an answer is.
   router.post("/ask", express.json({ limit: "1mb" }), async (req, res) => {
     try {
       const answer = await assist(
         req,
-        ({ transcript, question }) => {
-          const asked = String(question || "").trim();
-          if (!asked) throw new RequestError(400, "Bitte eine Frage eingeben.");
+        (body, transcript) => {
+          const question = textOf(body.question).trim().slice(0, MAX_ASK_CHARS);
+          if (!question) throw new RequestError(400, "Bitte eine Frage eingeben.");
           return {
-            prompt: `Du bist ein Assistent in einem laufenden Meeting. Beantworte die Frage ausschließlich auf Basis des bisherigen Transkripts. Wenn das Transkript die Antwort nicht hergibt, sage das offen und rate nicht. Antworte kurz, auf Deutsch und ohne Einleitung.\n\nTranskript:\n"""\n${transcript}\n"""\n\nFrage: ${asked.slice(0, MAX_QUESTION_CHARS)}`,
+            prompt: askPrompt({
+              question,
+              transcript,
+              state: validateInsights(body.state),
+              thread: validateAskTurns(body.thread),
+              meeting: validateMeetingContext(body.meeting),
+            }),
+            schema: askSchema,
           };
         },
-        (text) => text.trim(),
+        (text) => {
+          try {
+            const parsed: unknown = JSON.parse(text);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return validateAskAnswer(parsed);
+            // A bare value ("42", "ja") is the answer itself.
+            return { answer: typeof parsed === "string" ? parsed.trim() : parsed === null ? "" : text.trim() };
+          } catch {
+            // Plain text is still an answer; it just carries no basis.
+            return { answer: text.trim() };
+          }
+        },
+        false,
       );
-      res.json({ answer });
+      res.json(answer);
     } catch (error) {
       fail(res, error, "Ask error");
     }
   });
 
-  // Rolling situational awareness: what was asked of the user, what they agreed
-  // to, what was decided, and which jargon just went past them.
+  // The running notes of a meeting: what was asked of the user, what they
+  // agreed to, what was decided, and which jargon went past them. A request
+  // carries the notes so far and only the newly said part; the model returns
+  // changes and the merged notes go back, so nothing is regenerated and an
+  // older client that sends just a transcript still gets complete notes.
   router.post("/insights", express.json({ limit: "1mb" }), async (req, res) => {
     try {
-      const insights = await assist(
+      let state = validateInsights({});
+      const update = await assist(
         req,
-        ({ transcript }) => ({
-          prompt: `Analysiere das bisherige Meeting-Transkript und extrahiere den aktuellen Stand. Gib zurück: offene Fragen, die an die aufnehmende Person gerichtet wurden und noch nicht beantwortet sind; Aufgaben, zu denen sich die aufnehmende Person verpflichtet hat; getroffene Entscheidungen; Fachbegriffe oder Abkürzungen aus dem Gespräch mit einer knappen Erklärung; sowie unter "prompts" höchstens drei konkrete Punkte, die die aufnehmende Person als Nächstes ansprechen oder nachfragen sollte — offene Widersprüche, ungeklärte Zuständigkeiten, fehlende Termine. Erfinde nichts. Lasse Listen leer, wenn es nichts gibt. Fasse jeden Punkt in einem kurzen Satz auf Deutsch.\n\nTranskript:\n"""\n${transcript}\n"""`,
-          schema: insightsSchema,
-        }),
+        (body, transcript) => {
+          state = validateInsights(body.state);
+          return {
+            prompt: insightsPrompt({
+              transcript,
+              before: textOf(body.before).trim().slice(-1500),
+              live: textOf(body.live).trim().slice(-800),
+              state,
+              meeting: validateMeetingContext(body.meeting),
+            }),
+            schema: insightUpdateSchema,
+          };
+        },
         (text) => {
           try {
-            return validateInsights(JSON.parse(text));
+            return validateInsightUpdate(JSON.parse(text));
           } catch {
-            return validateInsights({});
+            // An answer that cannot be read counts as "nothing new": that part
+            // of the talk is skipped rather than asked again, so a text the
+            // model cannot answer never stalls the notes or is paid for twice.
+            return validateInsightUpdate({});
           }
         },
       );
-      res.json(insights);
+      res.json(applyInsightUpdate(state, update));
     } catch (error) {
       fail(res, error, "Insights error");
     }

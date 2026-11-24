@@ -51,6 +51,33 @@ spends at most 200 seconds in an awaited step (one <=120 second Gemini attempt),
 within the current 300 second Cloud Run request limit. Never start an unawaited
 background promise after returning a successful HTTP response.
 
+A provider refusal (HTTP 429 or 503: quota, spend cap, overload) is not a failure
+of the job. It does not use the eight-attempt budget and has its own clock
+(`waitingSince`). The job backs off from 20 seconds to 15 minutes while shown as
+running. At the first refusal after 30 minutes of waiting (about 36 minutes in
+practice) it is parked: public state `error` with a text that says the server
+keeps trying, so the meeting stays editable and deletable, while an hourly task
+resumes it for up to 35 days. It finishes without a browser once the provider
+accepts again. A manual restart, a newer edit (revision guard) or deleting the
+meeting ends the waiting. Every other temporary failure (timeout, 5xx) keeps the
+eight attempts, whatever refusals come in between. So does a refusal that arrives
+after the summary of the same attempt was generated (the archive refusing to store
+it): that attempt has paid, and retrying it for free would pay again each time.
+The `processing_failure` log line carries the provider's own reason for a refusal;
+the public job never does. A missing key or an unconfigured provider is also
+reported as 503 and therefore waits; it heals once configured and the log reason
+names the real cause. The transcription provider's own 429 and 5xx reach the
+worker as 502 and therefore count against the eight attempts.
+
+A waiting job relies on Cloud Tasks redelivery if a worker dies mid-attempt or
+the hourly enqueue fails. Queue `cheatmeet-processing` delivers a failed task at
+least 8 times and keeps retrying for at least one hour (`maxAttempts` 8,
+`maxRetryDuration` 3600 s, 10 s to 300 s back-off, read 2026-11-24; Cloud Tasks
+stops only when both limits are reached), which covers the 240 s
+lease; a redelivered stale task re-enqueues the current one. A revision without
+this behaviour answers the hourly task of a parked job as done: after a rollback
+such jobs keep their "tries again" text without a task and need the recovery POST.
+
 Analysis, including awaited consumption-accounting writes, leaves the last 20
 seconds of that budget for its durable checkpoint. Accounting REST calls honor
 the same budget; Gemini's remaining timeout is checked again after its durable
@@ -79,11 +106,26 @@ Finished/review GET responses include the full report for this device's local st
 `GET /api/processing/config` and `/api/health` expose configuration readiness only.
 
 Recover a failed report from its saved Drive JSON through the same POST, with
-`analyze:true` and no retranscription. If only audio exists, explicitly reconstruct
+`analyze:true` and no transcription option. Such a plain restart continues a
+stopped run whose paid full transcript is checkpointed (same revision, past its
+prepare step, and the checkpoint file is read to make sure) instead of starting
+over on the live text; an explicit `retranscribe:false` or `regenerate:true`, a
+missing checkpoint or an edited meeting starts a fresh run on the saved text,
+and a checkpoint that cannot be read fails the request. Against such a run that
+is still active and past its prepare step the same POST only returns the running
+job; while it is still transcribing it is answered 409. If only audio exists,
+explicitly reconstruct
 the missing archive reference and request one batch pass; do not silently replace a
 saved transcript. Follow job state, then read back the authoritative Drive files,
 Firestore projection and fresh browser view. A successful enqueue alone is not
 proof of recovery.
+
+If every Gemini call returns 429 while usage is far below the rate limits, check
+the monthly spend cap of the key's Google project in AI Studio (Spend) before
+touching code: a reached cap rejects all requests until it is raised or the month
+ends. The key's project is not the Cloud Run project. Jobs that are waiting resume
+by themselves within the hour; jobs that stopped before this behaviour existed
+need the recovery POST once.
 
 ## Verification
 

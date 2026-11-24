@@ -7,6 +7,7 @@ import {
   type ConnectedAssistant,
 } from "../lib/mcpClients";
 import { errorMessage } from "../lib/session";
+import { ARCHIVE_PROMPTS, AssistantPrompts } from "./AssistantGuide";
 import { Notice } from "./UI";
 
 const when = (value: number | null) =>
@@ -90,6 +91,11 @@ export default function McpClients() {
           <Copy size={15} /> {copied ? "Kopiert" : "Kopieren"}
         </button>
       </p>
+      <p className="muted small">
+        Danach fragst du deine Meetings direkt im Assistenten, auch während
+        einer laufenden Aufnahme. Zum Beispiel so:
+      </p>
+      <AssistantPrompts prompts={ARCHIVE_PROMPTS} />
       {error && <Notice>{error}</Notice>}
       {error && (
         <>

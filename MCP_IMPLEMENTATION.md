@@ -17,6 +17,22 @@ Everything is **read-only**.
 
 The tool list a client sees follows the scopes the user granted.
 
+## Where the app points to it
+
+MCP is the main way to ask about meetings; the question box of a recording only
+sees the last minutes. `src/components/AssistantGuide.tsx` therefore puts a card
+among the notes of a recording: the address with a copy button, three steps,
+copyable example requests and a link to Settings → Assistenten. A line above the
+question box shows or hides the card (a tap first scrolls to an open card that
+is out of view), and the device remembers that choice. In the sideways layout (a
+viewport at most 470 px high in landscape: a phone on its side, also a short or
+zoomed desktop window) the card, its line and the hint under the box are not
+shown, because the pane has no room there; the remembered choice is kept. Once
+an assistant holds a live grant (`liveShare: "listening"`) the line says so and
+the card only suggests requests. The settings panel (`McpClients`) shows example
+requests for past and running meetings. Keep every example within what the tools
+above can do, and able to stand alone in a chat that knows nothing.
+
 ## How it fits together
 
 ```

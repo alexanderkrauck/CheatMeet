@@ -157,6 +157,10 @@ export const MAX_ASSIST_CONTEXT_CHARS = 12000;
 /** How many lines of the consent mini-chat travel with a draft request. */
 export const MAX_CONSENT_TURNS = 6;
 export const MAX_QUESTION_CHARS = 500;
+/** A question to the live assistant; it may quote a paragraph to rephrase. */
+export const MAX_ASK_CHARS = 2000;
+/** Earlier exchanges that travel with a follow-up question. */
+export const MAX_ASK_TURNS = 4;
 
 export interface MeetingInsights {
   /** Things worth raising next, offered without being asked. */
@@ -170,14 +174,31 @@ export interface MeetingInsights {
   terms: { term: string; explanation: string }[];
 }
 
-export const insightsSchema = {
+/**
+ * The notes are kept for the whole meeting and updated, never regenerated: the
+ * model sees them together with the newly said part and returns only changes.
+ */
+export const INSIGHT_LIMITS = { prompts: 3, questions: 8, actions: 20, decisions: 20, terms: 20 } as const;
+/** How the model refers to a noted item, e.g. "F2": Frage, Zusage, Entscheidung, Vorschlag. */
+export const INSIGHT_LABELS = { questions: "F", actions: "Z", decisions: "E", prompts: "V" } as const;
+type InsightList = keyof typeof INSIGHT_LABELS;
+
+/** What one newly said part of a meeting changes on the notes. */
+export interface InsightUpdate extends MeetingInsights {
+  prompts: string[];
+  /** Labels of noted items the new part settles: answered, raised, done or replaced. */
+  resolved: string[];
+}
+
+const strings = { type: "array", items: { type: "string" } };
+export const insightUpdateSchema = {
   type: "object",
-  required: ["questions", "actions", "decisions", "terms"],
+  required: ["questions", "actions", "decisions", "prompts", "terms", "resolved"],
   properties: {
-    questions: { type: "array", items: { type: "string" } },
-    prompts: { type: "array", items: { type: "string" } },
-    actions: { type: "array", items: { type: "string" } },
-    decisions: { type: "array", items: { type: "string" } },
+    questions: strings,
+    actions: strings,
+    decisions: strings,
+    prompts: strings,
     terms: {
       type: "array",
       items: {
@@ -189,37 +210,162 @@ export const insightsSchema = {
         },
       },
     },
+    resolved: strings,
   },
 };
 
-const stringList = (value: unknown, limit = 8): string[] =>
-  Array.isArray(value)
-    ? value
-        .map((item) => String(item).trim())
-        .filter(Boolean)
-        .slice(0, limit)
+const stringList = (value: unknown, limit: number, keep: "first" | "last" = "first"): string[] => {
+  const items = Array.isArray(value)
+    ? value.map((item) => String(item ?? "").replace(/\s+/g, " ").trim().slice(0, 300)).filter(Boolean)
     : [];
+  return keep === "last" ? items.slice(-limit) : items.slice(0, limit);
+};
+const termList = (value: unknown, limit: number, keep: "first" | "last" = "first") => {
+  const items = Array.isArray(value)
+    ? value
+        .map((item) => {
+          const t = (item ?? {}) as Record<string, unknown>;
+          return {
+            term: String(t.term ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+            explanation: String(t.explanation ?? "").replace(/\s+/g, " ").trim().slice(0, 300),
+          };
+        })
+        .filter((t) => t.term && t.explanation)
+    : [];
+  return keep === "last" ? items.slice(-limit) : items.slice(0, limit);
+};
 
+/** The notes of a meeting; the newest entries win when a list is over its limit. */
 export function validateInsights(value: unknown): MeetingInsights {
   const v = (value ?? {}) as Record<string, unknown>;
   return {
-    prompts: stringList(v.prompts, 4),
-    questions: stringList(v.questions),
-    actions: stringList(v.actions),
-    decisions: stringList(v.decisions),
-    terms: Array.isArray(v.terms)
-      ? v.terms
-          .map((item) => {
-            const t = (item ?? {}) as Record<string, unknown>;
-            return {
-              term: String(t.term ?? "").trim(),
-              explanation: String(t.explanation ?? "").trim(),
-            };
-          })
-          .filter((t) => t.term && t.explanation)
-          .slice(0, 8)
-      : [],
+    prompts: stringList(v.prompts, INSIGHT_LIMITS.prompts, "last"),
+    questions: stringList(v.questions, INSIGHT_LIMITS.questions, "last"),
+    actions: stringList(v.actions, INSIGHT_LIMITS.actions, "last"),
+    decisions: stringList(v.decisions, INSIGHT_LIMITS.decisions, "last"),
+    terms: termList(v.terms, INSIGHT_LIMITS.terms, "last"),
   };
+}
+
+/** One model answer. A single stretch of talk never justifies a long list. */
+export function validateInsightUpdate(value: unknown): InsightUpdate {
+  const v = (value ?? {}) as Record<string, unknown>;
+  return {
+    prompts: stringList(v.prompts, 2),
+    questions: stringList(v.questions, 6),
+    actions: stringList(v.actions, 6),
+    decisions: stringList(v.decisions, 6),
+    terms: termList(v.terms, 6),
+    // "F2", "f 2" or "F2: Kostenschätzung" all name the second noted question.
+    // Bounded like the additions: one stretch of talk never clears the notes.
+    resolved: stringList(v.resolved, 12).flatMap((label) => {
+      const named = /^\W*([FZEV])\s*0*(\d{1,2})(?!\d)/i.exec(label);
+      return named ? [`${named[1].toUpperCase()}${named[2]}`] : [];
+    }),
+  };
+}
+
+const sameText = (a: string, b: string) => {
+  const key = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return key(a) === key(b);
+};
+
+/** The notes after one update: settled items leave, new ones are appended once. */
+export function applyInsightUpdate(state: MeetingInsights, update: InsightUpdate): MeetingInsights {
+  const settled = new Set(update.resolved);
+  const merge = (name: InsightList) => {
+    const kept = (state[name] || []).filter((_, index) => !settled.has(`${INSIGHT_LABELS[name]}${index + 1}`));
+    for (const item of update[name] || [])
+      if (!kept.some((old) => sameText(old, item))) kept.push(item);
+    return kept.slice(-INSIGHT_LIMITS[name]);
+  };
+  const terms = [...state.terms];
+  for (const term of update.terms)
+    if (!terms.some((old) => sameText(old.term, term.term))) terms.push(term);
+  return {
+    prompts: merge("prompts"),
+    questions: merge("questions"),
+    actions: merge("actions"),
+    decisions: merge("decisions"),
+    terms: terms.slice(-INSIGHT_LIMITS.terms),
+  };
+}
+
+/** The notes as the model reads them; these labels are what `resolved` names.
+ * The question box also gets the explanations, the update only the term names. */
+export function insightNotes(state: MeetingInsights, me = "die aufnehmende Person", explained = false): string {
+  const block = (title: string, name: InsightList) => {
+    const items = state[name] || [];
+    return items.length
+      ? `${title}:\n${items.map((item, index) => `${INSIGHT_LABELS[name]}${index + 1}: ${item}`).join("\n")}`
+      : "";
+  };
+  return [
+    block(`Offene Fragen an ${me}`, "questions"),
+    block(`Zusagen, die ${me} gemacht hat`, "actions"),
+    block("Entscheidungen", "decisions"),
+    block("Vorschläge", "prompts"),
+    !state.terms.length ? ""
+      : explained ? `Erklärte Begriffe:\n${state.terms.map((t) => `${t.term}: ${t.explanation}`).join("\n")}`
+      : `Bereits erklärte Begriffe: ${state.terms.map((t) => t.term).join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Who the notes are for and how the speaker labels of a live transcript read. */
+export interface MeetingContext {
+  title?: string;
+  /** The recording person's name as the transcript shows it. */
+  me?: string;
+  /** self: one person on the microphone, named `me`. device: microphone next
+   * to shared system audio. room: every voice arrives on the one microphone. */
+  mic?: "self" | "device" | "room";
+}
+export function validateMeetingContext(value: unknown): MeetingContext {
+  const v = (value ?? {}) as Record<string, unknown>;
+  const clean = (text: unknown, limit: number) =>
+    typeof text === "string" ? text.replace(/[\s"„“”«»]+/g, " ").trim().slice(0, limit) : "";
+  const title = clean(v.title, 160), me = clean(v.me, 80);
+  return {
+    ...(title ? { title } : {}),
+    ...(me ? { me } : {}),
+    ...(v.mic === "self" || v.mic === "device" || v.mic === "room" ? { mic: v.mic } : {}),
+  };
+}
+
+/** An answer of the question box, and whether it comes out of the meeting. */
+export interface AskAnswer {
+  answer: string;
+  basis?: "meeting" | "general" | "both";
+}
+export const askSchema = {
+  type: "object",
+  required: ["answer", "basis"],
+  properties: {
+    answer: { type: "string" },
+    basis: { type: "string", enum: ["meeting", "general", "both"] },
+  },
+};
+export function validateAskAnswer(value: unknown): AskAnswer {
+  const v = (value ?? {}) as Record<string, unknown>;
+  return {
+    answer: typeof v.answer === "string" ? v.answer.trim() : "",
+    ...(v.basis === "meeting" || v.basis === "general" || v.basis === "both" ? { basis: v.basis } : {}),
+  };
+}
+export interface AskTurn { question: string; answer: string }
+export function validateAskTurns(value: unknown): AskTurn[] {
+  return (Array.isArray(value) ? value : [])
+    .map((item) => {
+      const t = (item ?? {}) as Record<string, unknown>;
+      return {
+        question: typeof t.question === "string" ? t.question.trim().slice(0, 600) : "",
+        answer: typeof t.answer === "string" ? t.answer.trim().slice(0, 1200) : "",
+      };
+    })
+    .filter((t) => t.question && t.answer)
+    .slice(-MAX_ASK_TURNS);
 }
 
 /**

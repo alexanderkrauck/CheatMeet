@@ -928,6 +928,64 @@
 .live-answer.is-error {
   color: #b4472f;
 }
+/* Where an answer comes from: what was said, or what the model knows. */
+.live-basis {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--muted);
+}
+.live-basis::before {
+  content: "";
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+}
+.live-basis.is-meeting {
+  color: var(--ok);
+}
+.live-basis.is-meeting::before,
+.live-basis.is-both::before {
+  background: currentColor;
+}
+/* The line to the user's own assistant opens the foot of the pane; the question
+   box follows it without a second divider. */
+.assistant-guide-toggle + .live-ask {
+  border-top: 0;
+  padding-top: 2px;
+  border-radius: 0;
+}
+.live-ask-hint {
+  flex-shrink: 0;
+  padding: 0 12px 10px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  background: #fff;
+  border-radius: 0 0 var(--r-md) var(--r-md);
+}
+/* Sideways phone (also a short or zoomed desktop window): the pane is about a
+   hundred pixels high, so its room goes to the notes. The guide, its line and
+   the hint are not shown here; the hint stays the input's description for
+   screen readers, and the guide is back as soon as the layout has room. */
+@media (max-height: 470px) and (orientation: landscape) {
+  .live-assist > .live-ask-hint,
+  .live-assist > .assistant-guide-toggle,
+  .live-insights > .assistant-guide {
+    display: none;
+  }
+  .assistant-guide-toggle + .live-ask {
+    border-top: 1px solid var(--line-soft);
+    padding-top: 10px;
+    border-radius: 0 0 var(--r-md) var(--r-md);
+  }
+}
 .live-ask {
   flex-shrink: 0;
   display: flex;

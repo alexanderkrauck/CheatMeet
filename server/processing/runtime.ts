@@ -88,6 +88,8 @@ export function runtimeOptions():ProcessingOptions {
     enabled:processingConfigured,
     identify:t=>firebaseAccountFor(t,projectId),verifyWorker:verifyProcessingWorker,enqueue:createTaskQueue(),
     store:firestoreDocStore<ProcessingJob>({collection:'processingJobs',projectId,databaseId:config.firestoreDatabaseId||'(default)',fetchImpl:fetch,token:()=>serviceAccountToken(fetch)}),
+    // retryAttempts:1 is load-bearing: the worker books one possibly paid
+    // generation per attempt; an inner retry could hide one behind a later 429.
     io,analyze:(text,prefs,job)=>withProcessingHeadroom(20000,()=>analyzeTranscript(text,prefs,{retryAttempts:1,timeoutMs:remainingProcessingMs(120000),usageContext:{owner:job.owner,ownerLabel:job.usageOwnerLabel,meetingId:job.reportId,storage:job.refs.home?'microsoft':'google',operation:'summary'}})),
     preferences:async(owner)=>{
       const database=encodeURIComponent(config.firestoreDatabaseId||'(default)');

@@ -10,12 +10,15 @@ import {
   Sparkles,
   Gavel,
 } from "lucide-react";
-import type { MeetingInsights } from "../../shared/analysis";
+import { MAX_ASK_CHARS, MAX_ASK_TURNS, type AskAnswer, type MeetingInsights } from "../../shared/analysis";
 import TranscriptChat from "./TranscriptChat";
-import { askMeeting, emptyInsights, hasInsights, meetingInsights } from "../lib/assist";
+import AssistantGuide, { AssistantGuideToggle, guideDismissed, rememberGuide } from "./AssistantGuide";
+import { askMeeting, hasInsights, headline, meetingContext, meetingInsights } from "../lib/assist";
+import { auth } from "../lib/firebase";
+import { ownSpeakerName } from "../lib/meetingDefaults";
 import { setCaptureHint, setCaptureSpeakerName } from "../lib/capture";
 import LiveSpeakers, { type SpeakerFilter } from "./LiveSpeakers";
-import { startInsightRefresh } from "../lib/insightRefresh";
+import { insightNotesFor, startInsightRefresh } from "../lib/insightRefresh";
 import { renderTranscript } from "../../shared/transcription";
 import type { MeetingUsageContext } from "../lib/usageContext";
 
@@ -23,7 +26,15 @@ interface Exchange {
   question: string;
   answer: string;
   failed?: boolean;
+  basis?: AskAnswer["basis"];
 }
+/** Where the model says an answer comes from (its own statement, not a check),
+ * shown so general knowledge is not taken for what was said. */
+const BASIS: Record<NonNullable<AskAnswer["basis"]>, string> = {
+  meeting: "Aus dem Meeting",
+  general: "Allgemeines Wissen, nicht aus dem Meeting",
+  both: "Meeting und allgemeines Wissen",
+};
 
 function InsightGroup({
   icon,
@@ -51,9 +62,9 @@ function InsightGroup({
 }
 
 /**
- * The live meeting surface: the transcript is the main content, with a rolling
- * read of what is being asked of you and a box to ask anything about what has
- * already been said.
+ * The live meeting surface: the transcript is the main content, with running
+ * notes of what is being asked of you, a box for quick questions, and the way
+ * to the user's own assistant for everything that needs the whole meeting.
  */
 export default function LiveMeeting({
   transcript,
@@ -63,6 +74,9 @@ export default function LiveMeeting({
   timer,
   startedAt,
   usage,
+  title,
+  sources,
+  liveShare,
 }: {
   transcript: string;
   speech?: MeetingTranscript;
@@ -71,9 +85,15 @@ export default function LiveMeeting({
   timer: string;
   startedAt?: string;
   usage?: MeetingUsageContext;
+  title?: string;
+  /** What the recorder captures: with system audio the microphone is the user's own device. */
+  sources?: readonly ("mic" | "system")[];
+  liveShare?: "waiting" | "listening" | "off";
 }) {
+  // The notes belong to the meeting and the account, not to this screen.
+  const notesKey = `${auth.currentUser?.uid || ""}:${usage?.meetingId || startedAt || ""}`;
   const [tab, setTab] = useState<"transcript" | "assist">("transcript");
-  const [insights, setInsights] = useState<MeetingInsights>(emptyInsights);
+  const [insights, setInsights] = useState<MeetingInsights>(() => insightNotesFor(notesKey));
   const [thinking, setThinking] = useState(false);
   const [thread, setThread] = useState<Exchange[]>([]);
   const [question, setQuestion] = useState("");
@@ -83,12 +103,23 @@ export default function LiveMeeting({
   const [speakerFilter, setSpeakerFilter] = useState<SpeakerFilter>("all");
 
   const scroller = useRef<HTMLDivElement>(null);
+  const notesScroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const editingName = useRef(false);
   const latest = useRef(transcript);
   // Rendering the whole transcript is the expensive part of a live event; do it once per change.
   const rendered = useMemo(() => (speech ? renderTranscript(speech) : transcript), [speech, transcript]);
   latest.current = rendered;
+  const current = useRef({ speech, title, sources, insights });
+  current.current = { speech, title, sources, insights };
+  // Read when a request goes out, not on every live event.
+  const context = () =>
+    meetingContext(
+      current.current.speech,
+      current.current.title,
+      ownSpeakerName(auth.currentUser?.displayName),
+      current.current.sources,
+    );
 
   // Follow the conversation, unless the user has scrolled back to re-read.
   useEffect(() => {
@@ -97,33 +128,84 @@ export default function LiveMeeting({
   }, [transcript]);
 
   useEffect(() => {
+    setInsights(insightNotesFor(notesKey));
     return startInsightRefresh({
-      read: () => latest.current,
-      request: text => meetingInsights(text, usage),
+      key: notesKey,
+      read: () => ({ speech: current.current.speech, transcript: latest.current }),
+      request: (input) => meetingInsights({ ...input, meeting: context() }, usage),
       thinking: setThinking,
       received: (next) => {
         setInsights(next);
         setInsightError(false);
-        setCaptureHint(next.prompts?.[0] || next.questions[0] || "");
+        setCaptureHint(headline(next));
       },
       failed: () => setInsightError(true),
     });
-  }, [startedAt, usage?.meetingId, usage?.storage]);
+  }, [notesKey, usage?.storage]);
+
+  // A question and its answer appear below the notes: bring them into view.
+  useEffect(() => {
+    const node = notesScroller.current;
+    if (node && thread.length) node.scrollTop = node.scrollHeight;
+  }, [thread]);
+
+  // The way to the user's own assistant sits among the notes until it is put
+  // away; nobody has to set up what already reads along.
+  const [guideOpen, setGuideOpen] = useState(() => liveShare !== "listening" && !guideDismissed());
+  function toggleGuide() {
+    const node = notesScroller.current;
+    const card = node?.querySelector(".assistant-guide");
+    if (guideOpen && node && card) {
+      // Scrolled out of sight, the card is brought back rather than closed unseen.
+      const box = card.getBoundingClientRect(), view = node.getBoundingClientRect();
+      if (box.bottom <= view.top + 24 || box.top >= view.bottom - 24) {
+        node.scrollTop += box.top - view.top - 12;
+        return;
+      }
+    }
+    const open = !guideOpen;
+    setGuideOpen(open);
+    rememberGuide(open);
+    if (!open) return;
+    requestAnimationFrame(() => {
+      const notes = notesScroller.current;
+      const opened = notes?.querySelector(".assistant-guide");
+      if (notes && opened) notes.scrollTop += opened.getBoundingClientRect().top - notes.getBoundingClientRect().top - 12;
+    });
+  }
 
   async function ask(event: React.FormEvent) {
     event.preventDefault();
     const asked = question.trim();
     if (!asked || asking) return;
+    // Earlier answers travel along, so "und was heißt das für uns?" works.
+    const before = thread
+      .filter((item) => item.answer && !item.failed)
+      .slice(-MAX_ASK_TURNS)
+      .map(({ question, answer }) => ({ question, answer }));
     setQuestion("");
     setError("");
     setAsking(true);
     setThread((previous) => [...previous, { question: asked, answer: "" }]);
     try {
-      const answer = await askMeeting(asked, latest.current, usage);
+      const { answer, basis } = await askMeeting(
+        {
+          question: asked,
+          transcript: latest.current,
+          state: current.current.insights,
+          thread: before,
+          meeting: context(),
+        },
+        usage,
+      );
+      // An empty answer is shown as what it is, without a source, and does not
+      // travel along with the next question as if it had been one.
       setThread((previous) =>
         previous.map((item, index) =>
           index === previous.length - 1
-            ? { ...item, answer: answer || "Dazu steht nichts im Transkript." }
+            ? answer
+              ? { ...item, answer, basis }
+              : { ...item, answer: "Dazu kam keine Antwort. Bitte noch einmal fragen.", failed: true }
             : item,
         ),
       );
@@ -144,8 +226,6 @@ export default function LiveMeeting({
       setAsking(false);
     }
   }
-
-  const empty = !transcript.trim();
 
   return (
     <div className="live">
@@ -184,13 +264,13 @@ export default function LiveMeeting({
         </button>
       </div>
 
-      {(insights.prompts?.[0] || insights.questions[0]) && (
+      {headline(insights) && (
         <button className="live-suggestion" onClick={() => setTab("assist")}>
           <Sparkles size={16} />
-          <span><strong>Frage oder Hinweis zum Gespräch</strong>{insights.prompts?.[0] || insights.questions[0]}</span>
+          <span><strong>Frage oder Hinweis zum Gespräch</strong>{headline(insights)}</span>
         </button>
       )}
-      {insightError && <p className="live-error" role="status">Hinweise konnten nicht geladen werden. Der Assistent versucht es erneut.</p>}
+      {insightError && <p className="live-error" role="status">Die Notizen konnten nicht aktualisiert werden. Der nächste Versuch folgt automatisch.</p>}
 
       <div className="live-panes" data-tab={tab}>
         <div className="live-pane live-transcript" role="region" aria-label="Live-Transkript">
@@ -215,10 +295,10 @@ export default function LiveMeeting({
         </div>
 
         <div className="live-pane live-assist" role="region" aria-label="Meeting-Assistent">
-          <div className="live-insights">
+          <div className="live-insights" ref={notesScroller}>
             {thinking && (
               <span className="live-thinking">
-                <Loader2 className="spin" size={13} /> Assistent liest mit …
+                <Loader2 className="spin" size={13} /> Notizen werden ergänzt …
               </span>
             )}
             {hasInsights(insights) ? (
@@ -263,40 +343,50 @@ export default function LiveMeeting({
             ) : (
               !thinking && (
                 <p className="live-empty">
-                  Der Assistent meldet sich, sobald es offene Fragen, Zusagen
-                  oder Entscheidungen gibt.
+                  Hier sammeln sich Fragen an dich, deine Zusagen,
+                  Entscheidungen und Begriffe, sobald es welche gibt. Sie
+                  bleiben stehen, bis sie erledigt sind.
                 </p>
               )
             )}
+
+            {guideOpen && <AssistantGuide status={liveShare} />}
 
             {thread.map((item, index) => (
               <section className="live-exchange" key={index}>
                 <p className="live-question">{item.question}</p>
                 {item.answer ? (
-                  <p className={item.failed ? "live-answer is-error" : "live-answer"}>
-                    {item.answer}
-                  </p>
+                  <>
+                    <p className={item.failed ? "live-answer is-error" : "live-answer"}>
+                      {item.answer}
+                    </p>
+                    {item.basis && !item.failed && (
+                      <p className={`live-basis is-${item.basis}`}>{BASIS[item.basis]}</p>
+                    )}
+                  </>
                 ) : (
                   <p className="live-answer">
-                    <Loader2 className="spin" size={13} /> Suche im Transkript …
+                    <Loader2 className="spin" size={13} /> Einen Moment …
                   </p>
                 )}
               </section>
             ))}
           </div>
 
+          <AssistantGuideToggle status={liveShare} open={guideOpen} onToggle={toggleGuide} />
           <form className="live-ask" onSubmit={ask}>
             <input
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Frag das Meeting … z. B. „Was wurde zum Budget gesagt?“"
-              aria-label="Frage zum bisherigen Meeting"
-              disabled={empty}
+              placeholder="Kurz fragen …"
+              aria-label="Frage an den Meeting-Assistenten"
+              aria-describedby="live-ask-hint"
+              maxLength={MAX_ASK_CHARS}
             />
             <button
               type="submit"
               aria-label={asking ? "Frage wird gestellt …" : "Frage stellen"}
-              disabled={empty || asking || !question.trim()}
+              disabled={asking || !question.trim()}
             >
               {asking ? (
                 <Loader2 className="spin" size={17} />
@@ -305,6 +395,10 @@ export default function LiveMeeting({
               )}
             </button>
           </form>
+          <p className="live-ask-hint" id="live-ask-hint">
+            Beantwortet jede kurze Frage, etwa „Was heißt EBITDA?“. Vom Meeting
+            kennt dieses Feld nur die letzten Minuten und die Notizen.
+          </p>
           {error && <p className="live-error">{error}</p>}
         </div>
       </div>
