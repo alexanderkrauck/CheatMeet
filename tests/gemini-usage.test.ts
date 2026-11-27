@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import express from "express";
+import { ApiError, GoogleGenAI } from "@google/genai";
 import * as metering from "../server/geminiUsage";
 import { analyzeTranscript, createAnalysisRouter } from "../server/analysis";
 import { createUsageRecorder } from "../server/usage";
@@ -98,6 +99,75 @@ describe('actual Gemini consumption', () => {
     expect(f.events[0]).toMatchObject({state:'unknown',evidence:'unknown'});
     expect(f.events[1]).toMatchObject({state:'completed',tokens:{input:10,output:5,thinking:2}});
     expect(f.events[0].id).not.toBe(f.events[1].id);
+  });
+  it.each([402, 429, 503])('books a call the provider answered with HTTP %s as rejected by the provider and rethrows it untouched', async status => {
+    const f = fixture();
+    const refusal = new ApiError({ message: '{"error":{"message":"private provider text"}}', status });
+    f.client.models.generateContent.mockRejectedValueOnce(refusal);
+    await expect(metering.generateMetered(f.client as any, f.request, f.context, f.recorder)).rejects.toBe(refusal);
+    expect(f.recorder.finish).toHaveBeenCalledTimes(1);
+    expect(f.recorder.finish).toHaveBeenCalledWith('alice', 'event-0', { state: 'failed', evidence: 'provider' });
+  });
+  it.each([
+    ['a timeout', Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })],
+    ['a network failure', new TypeError('fetch failed')],
+    ['an error that merely carries a status', Object.assign(new Error('Provider timeout'), { status: 429 })],
+    ['a lookalike that only has the name', Object.assign(new Error('odd'), { name: 'ApiError', status: 429 })],
+    ['a provider error without an error status', new ApiError({ message: 'odd', status: 200 })],
+    ['a provider error with a broken status', new ApiError({ message: 'odd', status: Number.NaN })],
+  ])('leaves %s as unknown, since it does not show whether the provider did work', async (_label, failure) => {
+    const f = fixture();
+    f.client.models.generateContent.mockRejectedValueOnce(failure);
+    await expect(metering.generateMetered(f.client as any, f.request, f.context, f.recorder)).rejects.toBe(failure);
+    expect(f.recorder.finish).toHaveBeenCalledWith('alice', 'event-0', { state: 'unknown', evidence: 'unknown' });
+  });
+  it('shows a rejected call in the real ledger as costing nothing, without the provider\'s text', async () => {
+    const f = fixture();
+    const store = memoryUsageStore();
+    const recorder = createUsageRecorder(store, { now: () => Date.parse('2026-11-27T12:00:00Z') });
+    f.client.models.generateContent.mockRejectedValueOnce(new ApiError({ message: 'Your prepayment credits are depleted.', status: 402 }));
+    await expect(metering.generateMetered(f.client as any, f.request, f.context, recorder)).rejects.toThrow('prepayment');
+    const { events } = await store.query({ owner: 'alice', start: '2026-11-27', end: '2026-11-28', limit: 10 });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ state: 'failed', evidence: 'provider', model: 'gemini-3.7-flash', cost: { usd: 0, rateId: 'gemini:provider-rejected:2026-11-27' } });
+    expect(JSON.stringify(events)).not.toMatch(/prepayment|private meeting/);
+  });
+  // The 0 USD rule rests on the installed SDK: it throws ApiError for the provider's own HTTP
+  // error answer and for nothing else. Pinned with the real client, built as the server builds it.
+  const json = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const exchanges: { label: string; state: 'failed' | 'unknown'; respond: (url: unknown, init: RequestInit) => Promise<Response> }[] = [
+    { label: 'HTTP 402', state: 'failed', respond: json(402, { error: { code: 402, message: 'Your prepayment credits are depleted.', status: 'RESOURCE_EXHAUSTED' } }) },
+    { label: 'HTTP 503', state: 'failed', respond: json(503, { error: { code: 503, message: 'The model is overloaded.', status: 'UNAVAILABLE' } }) },
+    { label: 'a network failure', state: 'unknown', respond: async () => { throw new TypeError('fetch failed'); } },
+    { label: 'a 200 answer that cannot be read', state: 'unknown', respond: async () => new Response('not JSON', { status: 200, headers: { 'content-type': 'application/json' } }) },
+    { label: 'its own timeout', state: 'unknown', respond: (_url, init) => new Promise<Response>((_resolve, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason))) },
+  ];
+  it.each(exchanges)('books $label from the real SDK client as $state', async ({ state, respond }) => {
+    const f = fixture();
+    const exchange = vi.fn(respond);
+    vi.stubGlobal('fetch', exchange);
+    try {
+      const client = new GoogleGenAI({ apiKey: 'test-key', httpOptions: { retryOptions: { attempts: 1 } } });
+      const failure = await metering.generateMetered(client, { ...f.request, config: { httpOptions: { timeout: 40 } } }, f.context, f.recorder).then(() => null, error => error);
+      expect(failure).toBeTruthy();
+      expect(failure instanceof ApiError).toBe(state === 'failed');
+      expect(exchange).toHaveBeenCalledTimes(1);
+      expect(f.recorder.finish).toHaveBeenCalledWith('alice', 'event-0', state === 'failed' ? { state: 'failed', evidence: 'provider' } : { state: 'unknown', evidence: 'unknown' });
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('rethrows the provider\'s rejection untouched even when its ledger entry cannot be settled', async () => {
+    const f = fixture();
+    const refusal = new ApiError({ message: 'private provider text', status: 429 });
+    f.client.models.generateContent.mockRejectedValueOnce(refusal);
+    f.recorder.finish.mockRejectedValueOnce(Error('Accounting unavailable'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      // The worker and the retry loops classify by the status of exactly this error.
+      await expect(metering.generateMetered(f.client as any, f.request, f.context, f.recorder)).rejects.toBe(refusal);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('usage_settlement_failed'));
+      expect(warn.mock.calls.flat().join('')).not.toMatch(/private provider text|private meeting/);
+    } finally { warn.mockRestore(); }
   });
   it('accounts successful provider work even when the generated report cannot be parsed', async () => {
     const f = fixture(); f.client.models.generateContent.mockResolvedValueOnce({text:'not JSON',usageMetadata:{promptTokenCount:10,candidatesTokenCount:5,totalTokenCount:15}} as any);

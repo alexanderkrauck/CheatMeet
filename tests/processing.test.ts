@@ -381,7 +381,9 @@ async function atAnalysis(){
   await attempt();
   return {...h,attempt,state,elapse,untilNotRunning};
 }
-it.each([429,503])('keeps a job the provider refused (%s) and finishes it without a browser once the provider accepts again',async status=>{
+// 402: the prepaid credit of the provider account is used up. Like a reached
+// spend cap it ends when the operator pays, not when the user presses a button.
+it.each([402,429,503])('keeps a job the provider refused (%s) and finishes it without a browser once the provider accepts again',async status=>{
   const h=await atAnalysis();
   h.analyze.mockRejectedValue(refusal(status));
   await h.attempt();
@@ -505,11 +507,11 @@ it('names the AI service only when the summary call itself failed',async()=>{
   await rejected.attempt();
   expect(await text(rejected)).toBe('Der KI-Dienst hat den Auftrag abgelehnt (Status 400). Bitte die Konfiguration prüfen.');
 });
-it('counts a storage refusal after a paid analysis against the eight attempts',async()=>{
+it.each([402,429,503])('counts a storage refusal (%s) after a paid analysis against the eight attempts',async status=>{
   const h=await atAnalysis();
   const {ProcessingError}=await import('../server/processing');
   // The summary is generated and billed, then the archive refuses to store it.
-  h.io.checkpoint.mockRejectedValue(new ProcessingError(503,'Google-Dienst derzeit nicht verfügbar.'));
+  h.io.checkpoint.mockRejectedValue(new ProcessingError(status,'Google-Dienst derzeit nicht verfügbar.'));
   for(let n=0;n<8;n++)await h.attempt();
   const stopped=(await h.call('/processing/meeting-1')).body.job;
   expect(stopped.state).toBe('error');

@@ -130,3 +130,76 @@ it.each([
 ] as { input: UsageStart; finish: UsageFinish }[])('does not infer missing ASR duration/features/model pricing: %j', async ({ input, finish }) => {
   expect((await settle(input, finish)).cost.usd).toBeNull();
 });
+
+// The summary model and the unbilled-error rule were verified on 2026-11-27, later than the first rates.
+const pro: UsageStart = { ...gemini, model: 'gemini-3.1-pro-preview' };
+const VERIFIED = '2026-11-27T12:00:00.000Z';
+const proTokens = (input: number, cached = 0): UsageFinish => ({ state: 'completed', evidence: 'provider', modelVersion: 'gemini-3.1-pro-preview',
+  tokens: { input, cached, output: 500, thinking: 2500, total: input + 3000 } });
+
+it('prices the summary model at its own verified rate, with cached input and thinking as output', async () => {
+  const event = await settle(pro, proTokens(100_000, 10_000), VERIFIED);
+  expect(event.cost.usd).toBeCloseTo(((100_000 - 10_000) * 2.00 + 10_000 * 0.20 + (500 + 2500) * 12.00) / 1_000_000, 12);
+  expect(event.cost).toMatchObject({ currency: 'USD', rateId: 'gemini-3.1-pro-preview:standard:2026-11-27',
+    rateSource: 'https://aistudio.google.com/docs/pricing?generate-content=true', rateCheckedAt: '2026-11-27' });
+  expect(event.cost.reason).toBeUndefined();
+});
+
+it('charges the higher summary-model rate only once the prompt itself exceeds 200,000 tokens', async () => {
+  expect((await settle(pro, proTokens(200_000), VERIFIED)).cost.usd).toBeCloseTo((200_000 * 2.00 + 3000 * 12.00) / 1_000_000, 12);
+  expect((await settle(pro, proTokens(200_001, 50_000), VERIFIED)).cost.usd)
+    .toBeCloseTo(((200_001 - 50_000) * 4.00 + 50_000 * 0.40 + 3000 * 18.00) / 1_000_000, 12);
+});
+
+it('applies the summary-model rate from its verified Vienna start day, never to an earlier operation', async () => {
+  const before = await settle(pro, proTokens(1000), '2026-11-26T22:59:59.000Z');
+  expect(before.cost).toMatchObject({ usd: null, reason: 'Für den Starttag ist kein verifizierter Tarif hinterlegt.' });
+  expect(before.tokens!.input).toBe(1000);
+  expect((await settle(pro, proTokens(1000), '2026-11-26T23:00:00.000Z')).cost.usd).toBeCloseTo((1000 * 2.00 + 3000 * 12.00) / 1_000_000, 12);
+});
+
+it.each([
+  { input: pro, finish: { ...proTokens(1000), modelVersion: 'gemini-3.1-pro-preview-customtools' } },
+  { input: pro, finish: { ...proTokens(1000), modelVersion: 'gemini-3.8-flash' } },
+  { input: gemini, finish: proTokens(1000) },
+  { input: { ...pro, model: 'gemini-3.1-pro' }, finish: { ...proTokens(1000), modelVersion: undefined } },
+])('does not stretch the summary-model rate to another requested or reported model: %j', async ({ input, finish }) => {
+  const event = await settle(input, finish, VERIFIED);
+  expect(event.cost).toMatchObject({ usd: null, reason: 'Kein verifizierter Tarif für dieses Modell.' });
+});
+
+it('prices a summary whose answer names no model from the requested model, as the Flash models are', async () => {
+  const event = await settle(pro, { ...proTokens(1000), modelVersion: undefined }, VERIFIED);
+  expect(event.modelVersion).toBeUndefined();
+  expect(event.cost.usd).toBeCloseTo((1000 * 2.00 + 3000 * 12.00) / 1_000_000, 12);
+  expect(event.cost.rateId).toBe('gemini-3.1-pro-preview:standard:2026-11-27');
+});
+
+it('keeps the earlier Flash rate and its snapshot unchanged next to the summary model', async () => {
+  const event = await settle(gemini, tokenFinish, VERIFIED);
+  expect(event.cost.usd).toBeCloseTo((1000 * 0.75 + (100 + 20) * 3.75) / 1_000_000, 12);
+  expect(event.cost).toMatchObject({ rateId: 'gemini-3.8-flash:standard:2026-11-14', rateCheckedAt: '2026-11-14' });
+});
+
+it.each([gemini, pro, { ...gemini, model: 'gemini-9-unpriced' }, { ...gemini, features: ['audio-input'] }])(
+  'books a Gemini call the provider itself rejected at zero, whatever the model: %j', async input => {
+    const event = await settle(input, { state: 'failed', evidence: 'provider' }, VERIFIED);
+    expect(event.cost).toEqual({ usd: 0, currency: 'USD', rateId: 'gemini:provider-rejected:2026-11-27',
+      rateSource: 'https://aistudio.google.com/docs/billing', rateCheckedAt: '2026-11-27',
+      reason: 'Vom Anbieter mit einem HTTP-Fehler abgelehnter Aufruf: laut Tarif nicht berechnet.' });
+    expect(event.tokens).toBeUndefined();
+  });
+
+it('does not call a Gemini failure free without the provider\'s own answer, or before the rule was verified', async () => {
+  for (const finish of [{ state: 'unknown', evidence: 'unknown' }, { state: 'failed', evidence: 'unknown' }, { state: 'failed', evidence: 'browser' }] as UsageFinish[]) {
+    const event = await settle(gemini, finish, VERIFIED);
+    expect(event.cost.usd).toBeNull();
+    expect(event.cost.reason).toBeTruthy();
+  }
+  expect((await settle(gemini, { state: 'failed', evidence: 'provider' }, '2026-11-26T22:59:59.000Z')).cost)
+    .toMatchObject({ usd: null, reason: 'Für den Starttag ist kein verifizierter Tarif hinterlegt.' });
+  // Token counts the provider did report are never waved through as free: they are priced as measured.
+  const measured = await settle(gemini, { state: 'failed', evidence: 'provider', tokens: tokenFinish.tokens }, VERIFIED);
+  expect(measured.cost.usd).toBeCloseTo((1000 * 0.75 + (100 + 20) * 3.75) / 1_000_000, 12);
+  expect(measured.cost.rateId).toBe('gemini-3.8-flash:standard:2026-11-14');
+});

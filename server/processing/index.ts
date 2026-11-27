@@ -58,12 +58,13 @@ export const jobKey=(owner:string,id:string)=>createHash('sha256').update(`${own
 export const publicJob=(j:ProcessingJob):ProcessingJobView=>({reportId:j.reportId,storage:processingStorage(j.refs),state:j.state,message:j.message,attempts:j.attempts,updatedAt:j.updatedAt,...(j.error?{error:j.error}:{}),...(j.warning?{warning:j.warning}:{})});
 const messages:Record<ProcessingJobView['state'],string>={queued:'Verarbeitung ist gesichert.',transcribing:'Transkript wird vorbereitet …',analyzing:'Bericht wird erstellt …',exporting:'Bericht wird im Meeting-Archiv gesichert …',review:'Sprecher prüfen oder Prüfung überspringen.',done:'Fertig.',blocked:'Bitte den verbundenen Speicherdienst oder den Auftrag prüfen.',error:'Verarbeitung fehlgeschlagen.'};
 const validId=(id:unknown):id is string=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,200}$/.test(id);
-/** A provider that refuses work (429/503: quota, spend cap, overload) has done
- * none, so retrying is free and has its own clock instead of the failure
- * budget. The job backs off while still shown as running; after half an hour it
- * is shown as not running, so the meeting stays editable and deletable, while an
- * hourly task resumes it for up to one monthly quota cycle. Every other
- * temporary failure may have cost a generation and keeps its eight attempts. */
+/** A provider that refuses work (402/429/503: prepaid credit used up, quota,
+ * spend cap, overload) has done none, so retrying is free and has its own clock
+ * instead of the failure budget. The job backs off while still shown as running;
+ * after half an hour it is shown as not running, so the meeting stays editable
+ * and deletable, while an hourly task resumes it for up to one monthly quota
+ * cycle. Every other temporary failure may have cost a generation and keeps its
+ * eight attempts. */
 const WAITING_PARK_MS=30*60000,WAITING_RETRY_SECONDS=3600,WAITING_LIMIT_MS=35*86400000;
 const waiting=(j:ProcessingJob)=>j.state==='error'&&j.waitingSince!==undefined;
 const owned=(j:ProcessingJob)=>processingActive(j)||waiting(j);
@@ -229,11 +230,12 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
       }catch(e){
         const status=(e as {status?:number}).status;
         const blocked=e instanceof ProcessingError&&e.blocked||status===401||status===403||status===409;
-        const permanent=blocked||!!status&&status>=400&&status<500&&![408,429].includes(status);
-        // 429/503: a service refused before doing any work. Not once the summary
+        const permanent=blocked||!!status&&status>=400&&status<500&&![402,408,429].includes(status);
+        // 402/429/503: a service refused before doing any work (402: its prepaid
+        // credit is used up, which ends when the operator pays). Not once the summary
         // is paid for: a storage refusal after it would otherwise pay again on
         // every retry without ever using up the failure budget.
-        const refused=!permanent&&!spent&&(status===429||status===503);
+        const refused=!permanent&&!spent&&(status===402||status===429||status===503);
         const failures=j.failures+(refused?0:1);
         const since=refused?j.waitingSince??now():j.waitingSince;
         const waited=refused?now()-since!:0;

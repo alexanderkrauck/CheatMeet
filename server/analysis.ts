@@ -211,6 +211,7 @@ export async function analyzeTranscript(transcription: string, preferences = "",
   if (!transcription.trim()) throw new RequestError(400, "Kein Transkript vorhanden.");
   if (!options.createClient && !process.env.GEMINI_API_KEY)
     throw new RequestError(503, "KI ist noch nicht eingerichtet.");
+  // attempts: 1 also keeps usage accounting exact: one metered call is one HTTP exchange (geminiUsage.ts).
   const client = options.createClient ? options.createClient() : new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY!, httpOptions: { timeout: options.timeoutMs ?? 120_000, retryOptions: { attempts: 1 } },
   });
@@ -259,6 +260,7 @@ export function createAnalysisRouter(options: Options = {}) {
       ? options.createClient()
       : new GoogleGenAI({
           apiKey: process.env.GEMINI_API_KEY!,
+          // attempts: 1 also keeps usage accounting exact, see geminiUsage.ts.
           httpOptions: { timeout: 180_000, retryOptions: { attempts: 1 } },
         });
   };
@@ -557,9 +559,11 @@ Gib ein JSON-Objekt mit den Feldern ${CONSENT_ORDER.join(", ")} zurück.`;
 
   function fail(res: express.Response, error: unknown, context: string) {
     const providerStatus = (error as { status?: number })?.status;
+    // 402: the provider's prepaid credit is used up. Not retried here, but for
+    // the user it is the same as an exhausted quota, not a failed request.
     if (
       !(error instanceof RequestError) &&
-      RETRYABLE.has(providerStatus ?? 0)
+      (RETRYABLE.has(providerStatus ?? 0) || providerStatus === 402)
     ) {
       console.error(`${context}: provider unavailable (${providerStatus})`);
       res.status(503).json({

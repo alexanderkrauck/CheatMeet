@@ -51,7 +51,8 @@ spends at most 200 seconds in an awaited step (one <=120 second Gemini attempt),
 within the current 300 second Cloud Run request limit. Never start an unawaited
 background promise after returning a successful HTTP response.
 
-A provider refusal (HTTP 429 or 503: quota, spend cap, overload) is not a failure
+A provider refusal (HTTP 402, 429 or 503: prepaid credit used up, quota, spend
+cap, overload) is not a failure
 of the job. It does not use the eight-attempt budget and has its own clock
 (`waitingSince`). The job backs off from 20 seconds to 15 minutes while shown as
 running. At the first refusal after 30 minutes of waiting (about 36 minutes in
@@ -66,7 +67,7 @@ it): that attempt has paid, and retrying it for free would pay again each time.
 The `processing_failure` log line carries the provider's own reason for a refusal;
 the public job never does. A missing key or an unconfigured provider is also
 reported as 503 and therefore waits; it heals once configured and the log reason
-names the real cause. The transcription provider's own 429 and 5xx reach the
+names the real cause. The transcription provider's own 402, 429 and 5xx reach the
 worker as 502 and therefore count against the eight attempts.
 
 A waiting job relies on Cloud Tasks redelivery if a worker dies mid-attempt or
@@ -123,7 +124,12 @@ proof of recovery.
 If every Gemini call returns 429 while usage is far below the rate limits, check
 the monthly spend cap of the key's Google project in AI Studio (Spend) before
 touching code: a reached cap rejects all requests until it is raised or the month
-ends. The key's project is not the Cloud Run project. Jobs that are waiting resume
+ends. If every call returns 402, the prepaid credit of the key's billing account
+is used up (AI Studio, Billing: "Credit balance"): Google rejects all requests
+until credits are bought there. With auto-reload switched on the credit refills
+itself, up to that setting's own monthly limit. The spend cap
+and the credit balance are two separate limits; raising one does not help with
+the other. The key's project is not the Cloud Run project. Jobs that are waiting resume
 by themselves within the hour; jobs that stopped before this behaviour existed
 need the recovery POST once.
 

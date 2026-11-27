@@ -135,6 +135,19 @@ describe("analysis endpoints", () => {
       },
     );
 
+    it("asks once and reports the quota when the provider wants payment for a summary", async () => {
+      client.models.generateContent.mockRejectedValue(
+        Object.assign(new Error("Your prepayment credits are depleted."), { name: "ApiError", status: 402 }),
+      );
+      const response = await post("analyze", analyzeBody({ transcription: "Wir starten mit dem Roadmap-Update." }));
+      expect(response.status).toBe(503);
+      const shown = (await response.json()).error;
+      expect(shown).toMatch(/Kontingent/);
+      expect(shown).not.toMatch(/prepayment|402/);
+      // The summary has its own retry list; waiting a moment does not bring credit back.
+      expect(client.models.generateContent).toHaveBeenCalledOnce();
+    });
+
     it("summarises a supplied transcript without uploading any audio", async () => {
       const response = await post(
         "analyze",
@@ -367,6 +380,26 @@ describe("analysis endpoints", () => {
       // It may answer from its own knowledge, but never invent what was said.
       expect(prompt).toContain("aus deinem Wissen");
       expect(prompt).toMatch(/rate nicht, was gesagt wurde/);
+    });
+
+    it("says the quota is used up, not that processing failed, while the provider wants payment", async () => {
+      // Google's answer while the prepaid credit of the key's billing account is used up.
+      const unpaid = () =>
+        Object.assign(
+          new Error(JSON.stringify({ error: { code: 402, message: "Your prepayment credits are depleted.", status: "RESOURCE_EXHAUSTED" } })),
+          { name: "ApiError", status: 402 },
+        );
+      client.models.generateContent.mockRejectedValueOnce(unpaid());
+      const answer = await ask({ question: "Was heißt EBITDA?", transcript: "" });
+      expect(answer.status).toBe(503);
+      const shown = (await answer.json()).error;
+      expect(shown).toMatch(/Kontingent/);
+      expect(shown).not.toMatch(/prepayment|402/);
+      client.models.generateContent.mockRejectedValueOnce(unpaid());
+      const notes = await insights({ transcript: "[0:10] (Mikrofon · Alex) Wir starten im Januar." });
+      expect(notes.status).toBe(503);
+      // Asked once each: waiting a moment does not bring credit back.
+      expect(client.models.generateContent).toHaveBeenCalledTimes(2);
     });
 
     it("answers a general question before anything was said, but not an empty one", async () => {

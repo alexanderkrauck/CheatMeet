@@ -6,7 +6,7 @@
 
 The server records one `usageEvents` entry per real Gemini SDK attempt, issued live-transcription connection token, or batch submission attempt:
 
-- **Gemini:** requested model, returned model version and response ID, input/output/thinking/cached/total token counters. Metering wraps the actual SDK call inside existing explicit retry loops, before parsing its response. Successful but invalid generated JSON is still consumption. SDK-internal retries are disabled. A missing usage block is unknown, not a free request. Omitted proto3 cache/thinking zero counters are decoded only within an otherwise complete, consistent usage block.
+- **Gemini:** requested model, returned model version and response ID, input/output/thinking/cached/total token counters. Metering wraps the actual SDK call inside existing explicit retry loops, before parsing its response. Successful but invalid generated JSON is still consumption. SDK-internal retries are disabled. A missing usage block is unknown, not a free request. A call the provider itself answered with an HTTP error (the SDK's `ApiError`, status 400 to 599) is settled as `failed` with provider evidence; a timeout, abort, network failure or any other rejection stays `unknown`, because it does not show whether upstream did work. The provider's error text never enters the ledger. Omitted proto3 cache/thinking zero counters are decoded only within an otherwise complete, consistent usage block.
 - **Live AssemblyAI:** microphone and system audio, plus each reconnect, have distinct events. Token issuance is not proof that a connection ran. The browser relays `Begin` and `Termination`, including provider session ID and separate session/audio seconds. These are explicitly **browser-relayed**, not server-verified invoice measurements. A lost termination, tab closure, or account change can leave unknown usage. The recorder's wall-clock meeting duration is never substituted.
 - **Batch AssemblyAI:** a usage ID is saved with the existing native paid reservation before submission. Existing result polling settles that same entry from provider `audio_duration` and reported `speech_model_used`; polling and restarts do not invent additional paid runs. Unsupported reported models retain measured seconds but stay unpriced; malformed reported models use an explicit unconfirmed marker, not the requested model's tariff. Confirmed safe retries get distinct usage IDs. Uncertain submissions keep their native reservation closed. Historical reservations without a usage ID are not fabricated or resubmitted for accounting.
 
@@ -34,6 +34,13 @@ Worker accounting REST calls share the current processing deadline. Analysis and
 ## Costs, rates and limits
 
 `server/usage/pricing.ts` contains the source-qualified public standard PAYG rates checked on **2026-11-14**, including their documented effective-date changes. The event stores its rate ID, source URL, checked date and USD estimate when settled; page reads do not silently reprice past entries.
+
+Two things were checked later, on **2026-11-27**, and apply only to operations that start on that Vienna day or later, so earlier entries keep the state and cost they were settled with:
+
+- the rate of the summary model `gemini-3.1-pro-preview`, which has two tiers by prompt size (up to 200,000 prompt tokens, and above); the requested model must be exactly that ID, and so must the reported one whenever the provider names it (an answer without a reported model is priced from the requested one, as for the Flash models);
+- Google's billing rule that a request answered with an HTTP 4xx or 5xx error is not billed. Such a Gemini call is estimated at 0 USD for any model, with the billing page as its source. This is the provider's published rule, not an invoice line.
+
+A model that runs in production without a rate here shows its tokens with cost unknown, so check this table whenever `GEMINI_MODEL` or `GEMINI_FAST_MODEL` changes. Adding a rate source is forward-only: the API serves only sources in `USAGE_RATE_SOURCES`, so a revision from before a source was added answers 503 for a page that contains an entry citing it. After a rollback across such a change, roll forward again rather than editing entries; the release script's automatic restore after a failed live smoke test is such a rollback.
 
 - Cached tokens are a subset of input: charge uncached input plus cached input, not both full input and cache again.
 - Thinking is displayed separately and contributes to billed output alongside generated-response tokens.

@@ -1,4 +1,4 @@
-import type { GoogleGenAI } from "@google/genai";
+import { ApiError, type GoogleGenAI } from "@google/genai";
 import type { UsageRecorder, UsageStart, UsageTokens } from "../shared/usage";
 import { processingSignal, remainingProcessingMs } from "./processing/budget";
 
@@ -40,8 +40,14 @@ export async function generateMetered(
   try {
     response = await dispatch();
   } catch (cause) {
-    // A rejected SDK promise does not prove whether upstream performed work.
-    await settle({ state: "unknown", evidence: "unknown" });
+    // The SDK throws ApiError only for the provider's own HTTP error answer, and
+    // Google bills no request it answered that way. Every other rejection
+    // (timeout, abort, network) does not prove whether upstream performed work.
+    // This reading needs SDK-internal retries to stay off where the clients are
+    // built (retryOptions.attempts 1): with retries, a timed-out and possibly
+    // billed try could hide behind a later HTTP error answer.
+    const rejected = cause instanceof ApiError && Number.isInteger(cause.status) && cause.status >= 400 && cause.status <= 599;
+    await settle(rejected ? { state: "failed", evidence: "provider" } : { state: "unknown", evidence: "unknown" });
     throw cause;
   }
   const usage = response.usageMetadata;
