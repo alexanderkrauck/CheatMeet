@@ -70,7 +70,7 @@ export default function CalendarMatch({
           event,
           error: event
             ? ""
-            : "Der zugeordnete Termin ist nicht mehr verfügbar.",
+            : "Der zugeordnete Termin ist im Kalender nicht mehr verfügbar. Wähle einen anderen Termin.",
           loading: false,
         });
         // Only an intentional retry changes the recording; merely rendering an old link does not.
@@ -84,7 +84,7 @@ export default function CalendarMatch({
             error:
               cause instanceof Error
                 ? cause.message
-                : "Der Termin konnte nicht geladen werden.",
+                : "CheatMeet konnte den zugeordneten Termin nicht laden. Wähle „Erneut versuchen“.",
             loading: false,
           });
       });

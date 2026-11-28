@@ -71,7 +71,7 @@ export async function microsoftApi<T>(path: string, body?: object): Promise<T> {
     throw Object.assign(
       new Error(
         data.error ||
-          "Microsoft ist gerade nicht erreichbar. Bitte die Verbindung prüfen.",
+          "CheatMeet konnte die Anfrage an Microsoft nicht abschließen. Prüfe deine Internetverbindung und versuche es erneut.",
       ),
       { status: response.status, retryAfterMs: microsoftRetryAfter(response) },
     );
@@ -115,7 +115,7 @@ export async function ensureMicrosoftToken(
     (connectionId && data.connectionId !== connectionId)
   )
     throw new Error(
-      "Microsoft-Verbindung nicht verfügbar. Bitte erneut verbinden.",
+      "CheatMeet konnte die ausgewählte Microsoft-Verbindung nicht nutzen. Verbinde das betroffene Microsoft-Konto in den Einstellungen erneut.",
     );
   // Access tokens deliberately live only in this request, not IndexedDB or archives.
   return { accessToken: data.accessToken, connectionId: data.connectionId };
@@ -137,7 +137,7 @@ export async function microsoftRequest(
     url.password ||
     url.hash
   )
-    throw new Error("Ungültige Microsoft-Graph-Adresse.");
+    throw new Error("CheatMeet konnte die angeforderte Seite bei Microsoft nicht sicher öffnen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
   const { accessToken } = await ensureMicrosoftToken(connectionId);
   check();
   const headers = new Headers(init.headers);
@@ -153,8 +153,8 @@ export async function microsoftRequest(
     throw Object.assign(
       new Error(
         response.status === 403
-          ? "Microsoft verweigert den Zugriff. Bitte die Berechtigungen der Verbindung prüfen."
-          : `Microsoft-Anfrage fehlgeschlagen (${response.status}).`,
+          ? "Microsoft hat den Zugriff abgelehnt. Prüfe in den Einstellungen, ob das richtige Konto verbunden und der benötigte Zugriff freigegeben ist."
+          : `Microsoft konnte die Anfrage nicht abschließen. Bitte erneut versuchen. (Technisches Detail: Status ${response.status})`,
       ),
       { status: response.status, retryAfterMs: microsoftRetryAfter(response) },
     );
@@ -200,7 +200,7 @@ export function connectMicrosoft(calendar = false): Promise<void> {
         check();
         if (!event.data.connected)
           throw new Error(
-            event.data.error || "Microsoft-Verbindung abgebrochen.",
+            event.data.error || "Die Freigabe wurde nicht abgeschlossen. Wenn du Microsoft nutzen möchtest, starte die Verbindung erneut.",
           );
         if (accepted) return;
         accepted = true;
@@ -219,7 +219,7 @@ export function connectMicrosoft(calendar = false): Promise<void> {
       try {
         check();
         if (!accepted && popup.closed)
-          done(new Error("Das Anmeldefenster wurde geschlossen."));
+          done(new Error("Das Microsoft-Fenster wurde geschlossen, bevor die Verbindung fertig war. Starte die Verbindung erneut."));
       } catch (error) {
         done(error);
       }
@@ -238,7 +238,7 @@ export function connectMicrosoft(calendar = false): Promise<void> {
         check();
         const target = new URL(url);
         if (target.protocol !== "https:")
-          throw new Error("Ungültige Microsoft-Anmeldeadresse.");
+          throw new Error("CheatMeet konnte das Microsoft-Fenster nicht sicher öffnen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
         if (!finished) popup.location.href = target.href;
       })
       .catch(done);

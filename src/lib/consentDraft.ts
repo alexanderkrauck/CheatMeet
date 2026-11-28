@@ -53,7 +53,7 @@ export async function draftConsentNotice(
   if (!response.ok)
     throw new Error(
       data.error ||
-        "Die Formulierung hat nicht geklappt. Der Standardtext bleibt gültig.",
+        "CheatMeet konnte den Einwilligungshinweis nicht umformulieren. Du kannst den Standardtext weiter verwenden.",
     );
   // Checked against the facts here too, so the armed screen shows exactly the
   // wording that will be recorded rather than one the record would reject.

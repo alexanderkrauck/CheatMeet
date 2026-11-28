@@ -86,7 +86,7 @@ describe("report recovery", () => {
     const both = [microsoft, google];
     expect(reportForDrop(both, reportHref(google))).toBe(google);
     expect(reportForDrop(both, reportHref(microsoft))).toBe(microsoft);
-    expect(() => reportForDrop(both, "r1")).toThrow(/mehrdeutig/);
+    expect(() => reportForDrop(both, "r1")).toThrow(/nicht eindeutig zuordnen/);
     expect(reportForDrop([google], "r1")).toBe(google);
     expect(reportForDrop(both, "/report/r1?index=other")).toBeUndefined();
   });
@@ -95,7 +95,7 @@ describe("report recovery", () => {
     const home = { provider: "microsoft" as const, connectionId: "c", driveId: "d", rootId: "root", rootName: "Meetings" };
     remoteDocs.set("users/u1/reports/r1", report({ title: "Google" }));
     remoteDocs.set("users/u1/meetings/r1", report({ title: "Microsoft", home }));
-    await expect(getReport("u1", "r1")).rejects.toThrow(/mehrdeutig/);
+    await expect(getReport("u1", "r1")).rejects.toThrow(/nicht eindeutig zuordnen/);
     expect(cached).toEqual([]);
     vi.mocked(getDocFromServer).mockClear();
     expect((await getReport("u1", "r1", { index: "reports" }))?.report.title).toBe("Google");

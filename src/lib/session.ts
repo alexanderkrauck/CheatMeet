@@ -201,11 +201,11 @@ export async function ensureDriveToken(
       if (auth.currentUser?.uid !== owner || revision !== grantRevision) return null;
       if (response.status === 403 && data.reauth) {
         if(data.reason==='no_grant')rememberToken(undefined);
-        else reportRevoked(data.error || "Google Drive ist nicht mehr freigegeben.");
+        else reportRevoked(data.error || "CheatMeet hat keine Google-Drive-Freigabe mehr. Verbinde Google Drive erneut und erlaube den Zugriff.");
         return null;
       }
       if (!response.ok)
-        throw new Error(data.error || "Google Drive ist nicht erreichbar.");
+        throw new Error(data.error || "CheatMeet konnte den Zugriff auf Google Drive gerade nicht prüfen. Bitte später erneut versuchen.");
       // The grant's real scope set, which can lag the server's configuration.
       rememberToken(
         data.accessToken,
@@ -257,7 +257,7 @@ export async function revokeDriveGrant(): Promise<void> {
   try {
     if (!(await serverAuthAvailable()))
       throw new Error(
-        "Diese Installation verwaltet den Drive-Zugriff nicht serverseitig. Bitte den Zugriff direkt im Google-Konto entziehen.",
+        "CheatMeet kann den Google-Drive-Zugriff hier nicht entziehen. Öffne im Google-Konto „Drittanbieter-Apps“ und entziehe dort den Zugriff für CheatMeet.",
       );
     check();
     const idToken = await user.getIdToken().catch(() => null);
@@ -294,7 +294,7 @@ function googleSubjectOf(idToken: string): string {
     JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="))).sub ||
       "",
   );
-  if (!sub) throw new Error("Google lieferte keine Identität.");
+  if (!sub) throw new Error("CheatMeet konnte das gewählte Google-Konto nicht erkennen. Starte die Anmeldung erneut.");
   return sub;
 }
 
@@ -403,7 +403,7 @@ export async function connectGoogle(): Promise<string> {
     check();
     if (!start.ok || typeof data.url !== "string") throw Error("Google-Verbindung konnte nicht gestartet werden. Bitte erneut versuchen.");
     const target = new URL(data.url);
-    if (target.origin !== "https://accounts.google.com") throw Error("Ungültige Google-Anmeldeadresse.");
+    if (target.origin !== "https://accounts.google.com") throw Error("CheatMeet konnte das Google-Fenster nicht sicher öffnen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
     const idToken = await consentPopup(target.href);
     check();
     const granted = googleSubjectOf(idToken);
@@ -424,7 +424,7 @@ export async function connectGoogle(): Promise<string> {
   }
   check();
   if (!startingUser.providerData?.some(p=>p.providerId==="google.com"))
-    throw Error("Google-Datenzugriff ohne zusätzliche Anmeldung benötigt die serverseitige Google-Verbindung. Bitte die Einrichtung dieser Installation prüfen. Es wurde keine Anmeldemethode hinzugefügt.");
+    throw Error("Google Drive lässt sich auf diesem Server nicht getrennt von der Google-Anmeldung verbinden. Es wurde keine Anmeldemethode hinzugefügt. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
   const result = await reauthenticateWithPopup(startingUser, provider);
   check();
   const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
@@ -441,9 +441,9 @@ export function errorMessage(error: unknown): string {
   if (code === "auth/account-exists-with-different-credential" || code === "auth/credential-already-in-use" || code === "auth/email-already-in-use")
     return "Diese Anmeldung gehört zu einem bestehenden Konto. Bitte zuerst mit dessen ursprünglicher Anmeldemethode anmelden und die weitere Anmeldemethode in den Einstellungen ausdrücklich verknüpfen. Konten werden nicht anhand gleicher E-Mail-Adressen zusammengeführt.";
   if (code === "permission-denied")
-    return "Firebase verweigert das Speichern oder Lesen. Bitte die Firestore-Regeln und Datenbank prüfen. Deine lokale Kopie bleibt erhalten.";
+    return "CheatMeet hat keinen Zugriff auf die angeforderten Daten. Prüfe, ob du mit dem richtigen Konto angemeldet bist. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.";
   if (code === "unavailable")
-    return "Firebase ist gerade nicht erreichbar. Bitte die Verbindung prüfen und erneut synchronisieren.";
+    return "Die Online-Daten von CheatMeet sind gerade nicht erreichbar. Prüfe deine Internetverbindung und versuche es erneut.";
   if (code === "auth/popup-blocked")
     return "Das Anmeldefenster wurde blockiert. Bitte Pop-ups für diese Seite erlauben.";
   if (code === "auth/popup-closed-by-user")
@@ -452,5 +452,5 @@ export function errorMessage(error: unknown): string {
     return "Bitte dasselbe Google-Konto wie bei der Anmeldung verwenden.";
   return error instanceof Error
     ? error.message
-    : "Etwas ist schiefgegangen. Bitte erneut versuchen.";
+    : "CheatMeet konnte diesen Vorgang nicht abschließen. Bitte erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.";
 }

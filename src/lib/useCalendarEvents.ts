@@ -118,7 +118,7 @@ export function useCalendarEvents(
           error:
             cause instanceof Error
               ? cause.message
-              : "Der Kalender konnte nicht geladen werden.",
+              : "CheatMeet konnte die Termine nicht laden. Prüfe deine Internetverbindung und versuche es erneut.",
           connected: hasAnyCalendarGrant(provider, connectionId),
         }));
       });

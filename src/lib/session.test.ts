@@ -284,7 +284,7 @@ describe("grant and identity boundaries", () => {
     expect(stored.has(key)).toBe(false);
     session.stopDriveTokenRefresh();
     vi.stubGlobal("fetch",vi.fn(async()=>Response.json({serverAuth:false})));
-    await expect(session.connectGoogle()).rejects.toThrow(/benötigt.*serverseitige/);
+    await expect(session.connectGoogle()).rejects.toThrow("Es wurde keine Anmeldemethode hinzugefügt.");
     expect(firebase.link).not.toHaveBeenCalled();
   });
 

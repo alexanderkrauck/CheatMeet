@@ -51,7 +51,7 @@ export async function deleteReport(
     check();
     clearJob(report.id, report);
   } catch (cause) {
-    return { removed: false, warnings: [cause instanceof Error ? cause.message : "Der Verarbeitungsauftrag konnte nicht entfernt werden. Bitte erneut versuchen."] };
+    return { removed: false, warnings: [cause instanceof Error ? cause.message : "CheatMeet konnte das Löschen nicht vorbereiten. Das Meeting wurde nicht gelöscht. Bitte erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung."] };
   }
 
   if (fromDrive) {

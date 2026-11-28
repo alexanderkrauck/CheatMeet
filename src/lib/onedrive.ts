@@ -110,7 +110,7 @@ export async function createOneDriveFolder(
   if (existing) {
     if (!existing.folder)
       throw Error(
-        "Der Meetingname ist in OneDrive bereits durch eine Datei belegt.",
+        "Im gewählten OneDrive-Speicherort gibt es bereits eine Datei mit dem Namen des benötigten Meeting-Ordners. Prüfe die Datei, bevor du es erneut versuchst.",
       );
     return existing;
   }
@@ -156,7 +156,7 @@ export async function downloadOneDrive(
   if (expectedEtag && item.eTag !== expectedEtag) throw archiveConflict();
   const url = item["@microsoft.graph.downloadUrl"];
   if (!url || new URL(url).protocol !== "https:")
-    throw new Error("OneDrive hat keinen sicheren Download bereitgestellt.");
+    throw new Error("CheatMeet hat keinen sicheren Link zum Laden der Datei aus OneDrive erhalten. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
   const response = await fetch(url, {
     credentials: "omit",
     referrerPolicy: "no-referrer",
@@ -164,7 +164,7 @@ export async function downloadOneDrive(
   });
   check();
   if (!response.ok)
-    throw new Error(`OneDrive-Download fehlgeschlagen (${response.status}).`);
+    throw new Error(`CheatMeet konnte die Datei aus OneDrive nicht laden. Bitte erneut versuchen. (Technisches Detail: Status ${response.status})`);
   const blob = await response.blob();
   check();
   rememberRevision(home, item);
@@ -191,7 +191,7 @@ export async function uploadOneDrive(
   } = {},
 ): Promise<OneDriveItem> {
   const { check } = microsoftOwner();
-  if (!home.folderId) throw new Error("OneDrive-Meetingordner fehlt.");
+  if (!home.folderId) throw new Error("CheatMeet kann den OneDrive-Ordner dieses Meetings nicht zuordnen. Öffne das Meeting erneut und prüfe den Speicherort.");
   let handle = options.handle;
   if (handle) {
     try {
@@ -200,7 +200,7 @@ export async function uploadOneDrive(
       });
       check();
       if (!completed.id || completed.size !== blob.size)
-        throw Error("OneDrive konnte die vollständige Datei nicht bestätigen.");
+        throw Error("OneDrive hat nicht bestätigt, dass die ganze Datei gespeichert wurde. Bitte versuche erneut zu speichern.");
       rememberRevision(home, completed);
       return completed;
     } catch (error) {
@@ -221,7 +221,7 @@ export async function uploadOneDrive(
     });
     check();
     handle = created.handle;
-    if (!handle) throw new Error("OneDrive-Uploadsitzung fehlt.");
+    if (!handle) throw new Error("CheatMeet konnte das Übertragen der Datei an OneDrive nicht beginnen. Bitte versuche erneut zu speichern.");
     await options.checkpoint?.(handle);
     check();
   }
@@ -237,19 +237,19 @@ export async function uploadOneDrive(
   )
     throw Object.assign(
       new Error(
-        "OneDrive-Uploadsitzung abgelaufen. Bitte den Upload erneut starten.",
+        "Die Zeit zum Übertragen der Datei an OneDrive ist abgelaufen. Bitte starte das Speichern erneut.",
       ),
       { status: 410 },
     );
   if (new URL(session.uploadUrl).protocol !== "https:")
-    throw new Error("Ungültige OneDrive-Uploadadresse.");
+    throw new Error("CheatMeet kann die Datei nicht über einen sicheren OneDrive-Link speichern. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
   let offset =
     Array.isArray(session.nextExpectedRanges) &&
     session.nextExpectedRanges.length === 0
       ? blob.size
       : Number(session.nextExpectedRanges?.[0]?.split("-")[0] || 0);
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > blob.size)
-    throw new Error("Ungültiger OneDrive-Uploadfortschritt.");
+    throw new Error("CheatMeet konnte nicht prüfen, welcher Teil der Datei in OneDrive angekommen ist. Bitte versuche erneut zu speichern.");
   while (offset < blob.size) {
     check();
     const end = Math.min(offset + FRAGMENT, blob.size);
@@ -269,7 +269,7 @@ export async function uploadOneDrive(
     if (!response.ok)
       throw Object.assign(
         new Error(
-          `OneDrive-Upload fehlgeschlagen (${response.status}). Der lokale Entwurf bleibt erhalten.`,
+          `OneDrive hat das Speichern der Datei nicht bestätigt. Bitte versuche erneut zu speichern. (Technisches Detail: Status ${response.status})`,
         ),
         {
           status: response.status,
@@ -296,14 +296,14 @@ export async function uploadOneDrive(
     const next = Number(data.nextExpectedRanges?.[0]?.split("-")[0]);
     if (!Number.isSafeInteger(next) || next <= offset || next > blob.size)
       throw new Error(
-        "OneDrive hat keinen gültigen Uploadfortschritt bestätigt.",
+        "OneDrive hat nicht gemeldet, welcher Teil der Datei angekommen ist. Bitte versuche erneut zu speichern.",
       );
     offset = next;
   }
   const item = await microsoftApi<OneDriveItem>("uploads/complete", { handle });
   check();
   if (!item.id || item.size !== blob.size)
-    throw new Error("OneDrive konnte die vollständige Datei nicht bestätigen.");
+    throw new Error("OneDrive hat nicht bestätigt, dass die ganze Datei gespeichert wurde. Bitte versuche erneut zu speichern.");
   rememberRevision(home, item);
   return item;
 }
@@ -317,7 +317,7 @@ export async function writeOneDriveText(
   const { check } = microsoftOwner();
   let etag: string | undefined;
   if (!itemId) {
-    if (!home.folderId) throw Error("OneDrive-Meetingordner fehlt.");
+    if (!home.folderId) throw Error("CheatMeet kann den OneDrive-Ordner dieses Meetings nicht zuordnen. Öffne das Meeting erneut und prüfe den Speicherort.");
     const existing = (await listOneDriveItems(home, home.folderId)).find(
       (item) => item.name === name,
     );
@@ -344,7 +344,7 @@ export async function writeOneDriveText(
     // Small archive text uses Graph's native atomic update on both account types.
     // Deferred sourceUrl commits are not supported by Business OneDrive.
     const size=new Blob([text]).size;
-    if(size>250*1024*1024)throw Error('Die Textdatei ist für eine sichere OneDrive-Aktualisierung zu groß.');
+    if(size>250*1024*1024)throw Error('Die Textdatei ist zu groß, um sie in OneDrive sicher zu ersetzen. Die vorhandene Datei wurde nicht überschrieben. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
     const item=await json<OneDriveItem>(`${itemPath(home,itemId)}/content`,{
       method:'PUT',headers:{'Content-Type':name.endsWith('.json')?'application/json':'text/markdown;charset=utf-8','If-Match':etag},body:text,
     },home.connectionId).catch(error => {
@@ -353,7 +353,7 @@ export async function writeOneDriveText(
       throw error;
     });
     check();
-    if(item.id!==itemId||item.size!==size||!item.eTag)throw Error('OneDrive konnte die aktualisierte Datei nicht bestätigen.');
+    if(item.id!==itemId||item.size!==size||!item.eTag)throw Error('OneDrive hat nicht bestätigt, dass die neue Fassung der Datei gespeichert wurde. Prüfe die Datei, bevor du erneut speicherst.');
     rememberRevision(home,item);
     return item;
   }

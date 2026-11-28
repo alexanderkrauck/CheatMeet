@@ -282,7 +282,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}) {
   // Owner-bound data consent, independent from Firebase sign-in/linking. A MAC
   // prevents a browser from changing the owner encoded in its HttpOnly cookie.
   router.post("/auth/google/start", async (req, res) => {
-    if (!configured()) { res.status(503).json({error: "Server-Anmeldung ist nicht eingerichtet."}); return; }
+    if (!configured()) { res.status(503).json({error: "Die Google-Verbindung ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung."}); return; }
     let identity: {uid: string; googleSub: string};
     try { identity = await authenticated(req); }
     catch { res.status(401).json({error: "Bitte erneut anmelden."}); return; }
@@ -295,7 +295,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}) {
     res.set("Cache-Control", "no-store").json({url: buildAuthUrl({clientId, redirectUri: redirectUri(req), state, verifier})});
   });
   router.post("/auth/google/preserve", async (req, res) => {
-    if (!configured()) { res.status(503).json({error: "Die serverseitige Google-Verbindung ist nicht eingerichtet. Der Google-Login bleibt verknüpft, damit vorhandene Archive erreichbar bleiben."}); return; }
+    if (!configured()) { res.status(503).json({error: "CheatMeet kann den Google-Zugriff auf diesem Server nicht getrennt verwalten. Die Google-Anmeldung bleibt verknüpft, damit du weiter auf deine Archive zugreifen kannst. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung."}); return; }
     let identity: {uid: string; googleSub: string};
     try { identity = await authenticated(req); }
     catch { res.status(401).json({error: "Bitte erneut anmelden."}); return; }
@@ -320,7 +320,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}) {
 
   router.get("/auth/google/start", (req, res) => {
     if (!configured()) {
-      res.status(503).json({ error: "Server-Anmeldung ist nicht eingerichtet." });
+      res.status(503).json({ error: "Die Google-Verbindung ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung." });
       return;
     }
     const state = randomBytes(24).toString("base64url");
@@ -363,19 +363,19 @@ export function createAuthRouter(options: AuthRouterOptions = {}) {
       const [expected, verifier] = cookie.split(".");
       const state = typeof req.query.state === "string" ? req.query.state : "";
       if (!expected || !state || !sameSecret(expected, state))
-        throw new Error("Ungültiger Anmeldevorgang. Bitte erneut versuchen.");
+        throw new Error("CheatMeet konnte den Google-Vorgang nicht bestätigen. Starte die Google-Verbindung erneut.");
       const parts = cookie.split(".");
       let bound: {uid: string; googleSub: string; expiresAt: number} | undefined;
       // Unsigned pre-deployment in-flight flows must restart; accepting them
       // would let a browser invent a start after the revocation cutoff.
-      if (parts.length !== 4 || !sameSecret(bindingSignature(parts.slice(0, 3).join(".")), parts[3])) throw Error("Ungültiger Anmeldevorgang.");
+      if (parts.length !== 4 || !sameSecret(bindingSignature(parts.slice(0, 3).join(".")), parts[3])) throw Error("CheatMeet konnte den Google-Vorgang nicht zuordnen. Starte die Google-Verbindung erneut.");
       const binding = JSON.parse(Buffer.from(parts[2], "base64url").toString());
-      if (!Number.isFinite(binding.expiresAt) || binding.expiresAt <= Date.now()) throw Error("Anmeldevorgang abgelaufen.");
+      if (!Number.isFinite(binding.expiresAt) || binding.expiresAt <= Date.now()) throw Error("Die Zeit für die Google-Verbindung ist abgelaufen. Starte sie erneut.");
       if (binding.uid) bound = binding;
       const startedAt = binding.startedAt;
-      if (!bound && (!Number.isSafeInteger(startedAt) || startedAt > Date.now() || binding.expiresAt !== startedAt + 10 * 60_000)) throw Error("Ungültiger Anmeldevorgang.");
+      if (!bound && (!Number.isSafeInteger(startedAt) || startedAt > Date.now() || binding.expiresAt !== startedAt + 10 * 60_000)) throw Error("CheatMeet konnte den Google-Vorgang nicht zuordnen. Starte die Google-Verbindung erneut.");
       const code = typeof req.query.code === "string" ? req.query.code : "";
-      if (!code) throw new Error("Google hat die Freigabe abgebrochen.");
+      if (!code) throw new Error("Die Google-Freigabe wurde nicht abgeschlossen. Verbinde Google Drive erneut, wenn du es nutzen möchtest.");
 
       // Same expression as /start: a mismatch here silently breaks the exchange.
       // Snapshot before provider I/O: revoke/reconnect during exchange fences
@@ -388,9 +388,9 @@ export function createAuthRouter(options: AuthRouterOptions = {}) {
         { code, clientId, clientSecret, redirectUri: redirectUri(req), verifier },
         fetchImpl,
       );
-      if (!tokens.idToken) throw new Error("Google lieferte keine Identität.");
+      if (!tokens.idToken) throw new Error("CheatMeet konnte das gewählte Google-Konto nicht erkennen. Starte die Google-Verbindung erneut.");
       const googleSub = String(decodeJwt(tokens.idToken).sub || "");
-      if (!googleSub) throw new Error("Google lieferte keine Identität.");
+      if (!googleSub) throw new Error("CheatMeet konnte das gewählte Google-Konto nicht erkennen. Starte die Google-Verbindung erneut.");
       if (bound?.googleSub && !bound.googleSub.startsWith("uid-") && bound.googleSub !== googleSub)
         throw Error("Bitte dasselbe Google-Konto wie bei der Anmeldung verwenden.");
       if (bound) {
@@ -415,7 +415,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}) {
         error:
           error instanceof Error
             ? error.message
-            : "Die Anmeldung ist fehlgeschlagen.",
+            : "CheatMeet konnte die Google-Verbindung nicht abschließen. Bitte erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
       });
     }
   });
@@ -427,7 +427,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}) {
       return;
     }
     if (!configured()) {
-      res.status(503).json({ error: "Server-Anmeldung ist nicht eingerichtet." });
+      res.status(503).json({ error: "Die Google-Verbindung ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung." });
       return;
     }
     let identity: {uid: string; googleSub: string};
@@ -474,7 +474,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}) {
         if (grant) await invalidateOwnerGoogleGrant(grantStore(), identity, grant).catch(() => {});
         res.status(403).json({
           error:
-            "Der Google-Drive-Zugriff wurde entzogen. Bitte erneut anmelden.",
+            "CheatMeet hat keinen Zugriff mehr auf Google Drive. Wähle „Google Drive erneut verbinden“ und erlaube den Zugriff.",
           reauth: true,
           reason: "revoked",
         });
@@ -483,7 +483,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}) {
       console.error("Drive token refresh failed:", error);
       res
         .status(503)
-        .json({ error: "Google Drive ist gerade nicht erreichbar." });
+        .json({ error: "CheatMeet konnte den Zugriff auf Google Drive gerade nicht prüfen. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung." });
     }
   });
 
@@ -494,7 +494,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}) {
       return;
     }
     if (!configured()) {
-      res.status(503).json({ error: "Server-Anmeldung ist nicht eingerichtet." });
+      res.status(503).json({ error: "Die Google-Verbindung ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung." });
       return;
     }
     let identity: {uid: string; googleSub: string};

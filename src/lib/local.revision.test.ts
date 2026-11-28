@@ -126,8 +126,8 @@ it("selects exactly one same-ID provider report and rejects ambiguous legacy rea
   await putLocal("u", microsoft);
   expect((await getLocal("u", "r", { index: "reports" }))?.report.home).toBeUndefined();
   expect((await getLocal("u", "r", { index: "meetings" }))?.report.home).toEqual(microsoft.home);
-  await expect(getLocal("u", "r")).rejects.toThrow(/mehrdeutig/);
-  await expect(dropLocal("u", "r")).rejects.toThrow(/mehrdeutig/);
+  await expect(getLocal("u", "r")).rejects.toThrow(/nicht eindeutig zuordnen/);
+  await expect(dropLocal("u", "r")).rejects.toThrow(/nicht eindeutig zuordnen/);
   expect((await getLocal("u", "r", { index: "reports" }))?.report.updatedAt).toBe("v1");
   expect((await getLocal("u", "r", { index: "meetings" }))?.report.updatedAt).toBe("v2");
   await dropLocal("u", "r", { index: "reports" });
@@ -140,7 +140,7 @@ it("rejects ambiguous ID-specific draft recovery but permits a qualified draft",
   const home = { provider: "microsoft" as const, connectionId: "c", driveId: "d", rootId: "root", rootName: "Meetings" };
   db.set("u:draft:r", { report: report("v1") });
   db.set("u:microsoft:draft:r", { report: { ...report("v2"), home } });
-  await expect(getDraft("u", "r")).rejects.toThrow(/mehrdeutig/);
+  await expect(getDraft("u", "r")).rejects.toThrow(/nicht eindeutig zuordnen/);
   expect((await getDraft("u", "r", true))?.report.home).toBeUndefined();
   expect((await getDraft("u:microsoft", "r", true))?.report.home).toEqual(home);
 });

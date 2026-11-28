@@ -51,7 +51,7 @@ export interface JobState {
  */
 const jobs = new Map<string, { state: JobState; source?: string; serverUpdatedAt?: string }>();
 const localJobKey = (owner: string, id: string, storage = 'google') => `${owner}:${storage}:${id}`;
-const sourceError = () => Object.assign(new Error('Der Auftrag gehört zu einem anderen Meeting-Speicherort.'), { status: 409, name: 'ProcessingSourceConflictError' });
+const sourceError = () => Object.assign(new Error('Der Verarbeitungsstand passt nicht zum Speicherort dieses Meetings. Öffne das Meeting erneut aus der Übersicht.'), { status: 409, name: 'ProcessingSourceConflictError' });
 const sourceIndex = (report: { home?: unknown }) => ({ index: report.home ? 'meetings' as const : 'reports' as const });
 async function deleteSourceDraft(owner: string, report: ReportData) {
   const draft = await getDraft(report.home ? `${owner}:microsoft` : owner, report.id, true);
@@ -394,10 +394,10 @@ export function startProcessing({
           return;
         }
       } else if (resume || current.processing?.sourceReady) {
-        throw new Error("Server-Verarbeitung derzeit nicht erreichbar. Der Entwurf bleibt erhalten.");
+        throw new Error("CheatMeet konnte die Verarbeitung im Hintergrund nicht starten. Dein Entwurf bleibt erhalten. Bitte später erneut versuchen.");
       }
       if (current.report.home) {
-        if (!configured) throw new Error("OneDrive benötigt die Server-Verarbeitung. Der lokale Entwurf bleibt erhalten; es wird nicht zu Google gewechselt.");
+        if (!configured) throw new Error("OneDrive kann dieses Meeting nur über die Verarbeitung im Hintergrund speichern. Sie ist nicht eingerichtet. Dein Entwurf bleibt auf diesem Gerät; der Speicherort wird nicht gewechselt. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
         token = (await ensureMicrosoftToken(current.report.home.connectionId)).accessToken;
       } else token ||= await ensureDriveToken();
       assertOwner();

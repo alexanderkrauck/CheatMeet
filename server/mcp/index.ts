@@ -28,7 +28,7 @@ export function createMcpRouter(deps: McpDeps | null): Router {
   const router = express.Router();
   if (!deps) {
     router.all("/api/mcp", (_req, res) =>
-      res.status(503).json({ error: "Der MCP-Zugriff ist noch nicht eingerichtet." }),
+      res.status(503).json({ error: "Der Zugriff für Assistenten ist auf diesem Server nicht eingerichtet." }),
     );
     return router;
   }

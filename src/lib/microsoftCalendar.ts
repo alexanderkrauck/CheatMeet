@@ -40,7 +40,7 @@ async function call(
         status === 412
           ? "Der Termin wurde inzwischen geändert. Bitte erneut versuchen."
           : status === 404 || status === 410
-            ? "Der Kalendereintrag existiert nicht mehr."
+            ? "Dieser Termin ist in Outlook nicht mehr verfügbar. Wähle einen anderen Termin."
             : (error as Error).message,
         status,
       );
@@ -158,7 +158,7 @@ export async function updateMicrosoftEventDescription(
 ): Promise<void> {
   if (!event.etag)
     throw new Error(
-      "Die Version des Termins fehlt. Bitte den Termin erneut laden.",
+      "CheatMeet konnte die aktuelle Fassung des Termins nicht bestätigen. Lade den Termin erneut, bevor du ihn aktualisierst.",
     );
   if (!event.connectionId)
     throw new Error(
@@ -222,7 +222,7 @@ export async function createMicrosoftEvent(input: {
   );
   if (!data.id)
     throw new Error(
-      "Outlook hat keine Termin-ID zurückgegeben. Bitte den Kalender vor einem neuen Versuch prüfen.",
+      "Outlook hat nicht bestätigt, ob der Termin angelegt wurde. Prüfe zuerst den Outlook-Kalender, damit kein Termin doppelt angelegt wird.",
     );
   return {
     id: data.id as string,
@@ -244,7 +244,7 @@ export async function availableMicrosoftCalendars(
   while (next && pages.size < 3) {
     if (pages.has(next))
       throw new Error(
-        "Outlook hat eine Ergebnisseite wiederholt. Bitte erneut versuchen.",
+        "CheatMeet konnte die Liste der Outlook-Kalender nicht vollständig laden. Bitte erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
       );
     pages.add(next);
     const { data } = await operation.read(next, {}, pinned);
@@ -261,7 +261,7 @@ export async function availableMicrosoftCalendars(
   }
   if (next)
     throw new Error(
-      "Die Kalenderliste ist zu groß und wurde nicht vollständig geladen. Bitte bei Outlook prüfen.",
+      "CheatMeet konnte nicht alle Outlook-Kalender laden. Fehlt ein Kalender in der Auswahl, prüfe ihn direkt in Outlook.",
     );
   return calendars;
 }
@@ -296,7 +296,7 @@ export async function microsoftEventsBetween(
   ) {
     if (pages.has(next))
       throw new Error(
-        "Outlook Kalender lieferte eine wiederholte Ergebnisseite. Bitte erneut versuchen.",
+        "CheatMeet konnte nicht alle Termine aus Outlook laden. Bitte erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
       );
     pages.add(next);
     const { data } = await operation.read(next, {}, pinned);

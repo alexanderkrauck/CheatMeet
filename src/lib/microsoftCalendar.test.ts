@@ -76,7 +76,7 @@ describe("Outlook event writeback", () => {
         },
         "text",
       ),
-    ).rejects.toThrow("Version");
+    ).rejects.toThrow("konnte die aktuelle Fassung des Termins nicht bestätigen");
     expect(request).not.toHaveBeenCalled();
   });
   it("preserves conflict status instead of treating it as a deleted event", async () => {
@@ -181,7 +181,7 @@ describe("Outlook calendarView", () => {
       }),
     );
     await expect(microsoftEventsBetween(0, 1000, 10, "work")).rejects.toThrow(
-      "wiederholte",
+      "CheatMeet konnte nicht alle Termine aus Outlook laden.",
     );
     expect(request).toHaveBeenCalledTimes(2);
   });

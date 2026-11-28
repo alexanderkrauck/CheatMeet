@@ -148,7 +148,7 @@ it.each(['submitted', 'reserved', 'failed'] as const)('rejects a new full pass w
   const queued = h.queue.mock.calls.length;
   const result = await h.submit({ analyze: true, retranscribe: true, regenerate: true });
   expect(result.status).toBe(409);
-  expect(result.body.error).toMatch(state === 'reserved' ? /unbestätigt/ : /bereits/);
+  expect(result.body.error).toMatch(state === 'reserved' ? /Aufnahme wird nicht erneut gesendet/ : /keine weitere kostenpflichtige Transkription/);
   expect(await h.job()).toEqual(previous);
   expect(h.queue).toHaveBeenCalledTimes(queued);
   expect(h.source().report).toEqual(readable);
@@ -181,7 +181,7 @@ it.each(sources)('refuses missing or retention-deleted authoritative audio befor
     expect(await h.call('/processing/meeting/retranscription-status', { report: initial })).toMatchObject({ status: 200, body: { state: 'missing-audio' } });
     const accepted = await h.submit({ analyze: true, retranscribe: true, regenerate: true });
     expect(accepted.status).toBe(422);
-    expect(accepted.body.error).toMatch(/Audioaufnahme fehlt/);
+    expect(accepted.body.error).toContain("Die Originalaufnahme ist im Dateiarchiv nicht verfügbar");
   }
   expect(h.provider).not.toHaveBeenCalled();
   expect(h.queue).not.toHaveBeenCalled();

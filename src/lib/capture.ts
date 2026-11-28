@@ -313,7 +313,7 @@ function queueWrite() {
       )
         emit({
           saved: true,
-          error: snapshot.error.startsWith("Lokales Speichern fehlgeschlagen.")
+          error: snapshot.error.startsWith("CheatMeet konnte die Aufnahme nicht vollständig auf diesem Gerät speichern.")
             ? ""
             : snapshot.error,
         });
@@ -321,7 +321,7 @@ function queueWrite() {
     .catch(() =>
       emit({
         error:
-          "Lokales Speichern fehlgeschlagen. Die Aufnahme bleibt im Arbeitsspeicher. Bitte diesen Tab geöffnet lassen, das Meeting abschließen und das Audio über Weitere Optionen herunterladen.",
+          "CheatMeet konnte die Aufnahme nicht vollständig auf diesem Gerät speichern. Lass diesen Tab geöffnet. Beende die Aufnahme und wähle unter „Weitere Optionen“ den Punkt „Audio herunterladen“.",
       }),
     );
   return queue;
@@ -571,7 +571,7 @@ export async function armCapture(
     if (!current()) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
       throw new Error(
-        "Aufnahme wird in diesem Browser nicht unterstützt. Bitte eine Audiodatei importieren oder einen aktuellen Browser über HTTPS verwenden.",
+        "Dieser Browser kann hier nicht aufnehmen. Öffne CheatMeet in einem aktuellen Browser oder importiere eine vorhandene Audiodatei.",
       );
 
     emit({ busy: "Mikrofon vorbereiten …" });
@@ -929,7 +929,7 @@ export function pauseCapture() {
     ) {
       emit({
         warning:
-          "Das Mikrofon ist noch nicht verfügbar. Die Aufnahme bleibt pausiert.",
+          "Die Aufnahme bleibt pausiert, weil das Mikrofon noch nicht verfügbar ist. Prüfe das Mikrofon, bevor du „Weiter“ wählst.",
       });
       return;
     }
@@ -972,7 +972,7 @@ function drainTranscription(): Promise<string> {
       transcribing: 0,
       failed: pipeline.failedSegments,
       warning: pipeline.failedSegments
-        ? snapshot.draft.report.speech?.liveWarning || "Das Live-Transkript kann Lücken enthalten. Es wird unverändert verwendet; die Originalaufnahme bleibt gespeichert."
+        ? snapshot.draft.report.speech?.liveWarning || "Im Live-Transkript können Teile fehlen. CheatMeet verwendet den vorhandenen Text ohne neue Transkription."
         : snapshot.warning,
     });
     pendingSnapshot = chunks.length ? { ...draft, audio: undefined } : draft;

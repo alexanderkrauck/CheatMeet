@@ -364,7 +364,7 @@ describe("drive token endpoint", () => {
       { headers: { cookie: `cheatmeet_oauth_state=${raw}` } },
     );
     // State accepted (it fails later, on the missing code) rather than rejected.
-    expect(await response.text()).toContain("Google hat die Freigabe abgebrochen");
+    expect(await response.text()).toContain("Die Google-Freigabe wurde nicht abgeschlossen");
   });
 
   it("reports a missing client id distinctly from a missing secret", async () => {
@@ -389,7 +389,7 @@ describe("drive token endpoint", () => {
       { headers: { cookie: "cheatmeet_oauth_state=real" } },
     );
     expect(response.status).toBe(400);
-    expect(await response.text()).toContain("Ungültiger Anmeldevorgang");
+    expect(await response.text()).toContain("Starte die Google-Verbindung erneut");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

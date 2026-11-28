@@ -89,7 +89,7 @@ export default function MeetingRow({
       // turns out of existence. Always send the stored report.
       const stored = await getLocal(owner, report.id, { index: reportIndexCollection(report) });
       if (uid() !== owner) return;
-      if (!stored) throw new Error("Der Bericht ist lokal nicht mehr vorhanden.");
+      if (!stored) throw new Error("Auf diesem Gerät ist der Bericht nicht mehr verfügbar. Öffne das Meeting erneut aus der Übersicht.");
       const warning = await saveReport(stored.report, {
         expectedUpdatedAt: stored.report.updatedAt ?? null,
       });

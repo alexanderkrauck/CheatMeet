@@ -28,7 +28,7 @@ export function reportForDrop<T extends Pick<ReportData, "id" | "home">>(reports
   const id = qualified?.[1] || (/^[a-zA-Z0-9_-]{1,200}$/.test(payload) ? payload : undefined);
   if (!id) return;
   const matches = reports.filter(report => report.id === id && (!qualified || reportIndexCollection(report) === qualified[2]));
-  if (matches.length > 1) throw Error("Diese Meeting-ID ist mehrdeutig. Bitte den gewünschten Bericht über seine Zeile zuordnen.");
+  if (matches.length > 1) throw Error("CheatMeet kann den Bericht nicht eindeutig zuordnen. Wähle „Termin zuordnen“ direkt beim gewünschten Meeting.");
   return matches[0];
 }
 let lastRevision = 0;
@@ -84,7 +84,7 @@ export async function saveReport(
           () =>
             reject(
               new Error(
-                "Firebase antwortet nicht. Der Bericht ist lokal gespeichert; Cloud-Speichern erneut versuchen.",
+                "Der Bericht ist auf diesem Gerät gespeichert. CheatMeet konnte die Aktualisierung der Meeting-Übersicht auf anderen Geräten nicht bestätigen. Wähle später „In der Cloud speichern“.",
               ),
             ),
           10000,
@@ -191,7 +191,7 @@ export async function getReport(owner: string, id: string, options?: { index: "r
     if (auth.currentUser?.uid !== owner) throw new Error("Das angemeldete Konto hat sich geändert.");
   };
   check();
-  if (!/^[a-zA-Z0-9_-]{1,200}$/.test(id)) throw new Error("Ungültige Meeting-ID.");
+  if (!/^[a-zA-Z0-9_-]{1,200}$/.test(id)) throw new Error("CheatMeet konnte diesen Bericht nicht zuordnen. Öffne das Meeting direkt aus der Übersicht.");
   const local = await getLocal(owner, id, options);
   check();
   if (local) return local;
@@ -205,12 +205,12 @@ export async function getReport(owner: string, id: string, options?: { index: "r
       return (index === "meetings" ? !!report.home : !report.home) ? report : undefined;
     })),
     new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Cloud-Meeting konnte nicht geladen werden. Bitte erneut versuchen.")), 10_000);
+      timer = setTimeout(() => reject(new Error("Der Bericht konnte nicht aus der Meeting-Übersicht geladen werden. Öffne das Meeting später erneut.")), 10_000);
     }),
   ]).finally(() => clearTimeout(timer));
   check();
   const matches = documents.filter((report): report is ReportData => !!report);
-  if (matches.length > 1) throw new Error("Diese Meeting-ID ist mehrdeutig. Bitte den gewünschten Bericht über die Übersicht öffnen.");
+  if (matches.length > 1) throw new Error("CheatMeet kann den Bericht nicht eindeutig zuordnen. Öffne das gewünschte Meeting direkt aus der Übersicht.");
   const remote = matches[0];
   if (remote) {
     await acceptRemoteReport(owner, remote);

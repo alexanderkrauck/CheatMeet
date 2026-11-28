@@ -331,7 +331,7 @@ it("keeps playback usable without a finite duration and reports real buffering a
     nodes(tree).find((n) => n.type === "input" && n.props.type === "range")!
       .props.disabled,
   ).toBe(true);
-  expect(text(tree)).toContain("Dauer nicht verfügbar");
+  expect(text(tree)).toContain("Du kannst sie abspielen, aber nicht zu einer bestimmten Stelle springen");
   tree = event("onWaiting");
   expect(text(tree)).toContain("Audio wird gepuffert");
   tree = event("onPlaying");

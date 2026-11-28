@@ -10,7 +10,7 @@ export function resetProcessingConfig() { configuration = undefined; }
 export function processingAvailable(): Promise<boolean> {
   return configuration ||= fetch("/api/processing/config", { headers:{"X-CheatMeet-Storage":"microsoft"},signal: AbortSignal.timeout(15_000) })
     .then(async (response) => {
-      if (!response.ok) throw new Error("Server-Verarbeitung ist gerade nicht erreichbar.");
+      if (!response.ok) throw new Error("CheatMeet konnte die Verarbeitung im Hintergrund gerade nicht erreichen. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
       return (await response.json()).enabled === true;
     }).catch((error) => { configuration = undefined; throw error; });
 }
@@ -33,7 +33,7 @@ async function request<T>(path: string, body?: object): Promise<T> {
   check();
   const data = await response.json().catch(() => ({}));
   check();
-  if (!response.ok) throw Object.assign(new Error(data.error || "Server-Verarbeitung ist gerade nicht erreichbar."), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(data.error || "CheatMeet konnte die Verarbeitung im Hintergrund gerade nicht erreichen. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung."), { status: response.status });
   return data as T;
 }
 
@@ -54,13 +54,13 @@ export function getServerRetranscription(report: ReportData): Promise<Retranscri
 function checkedResult(result: ProcessingResult, id: string, storage: 'google' | 'microsoft', report?: ReportData) {
   if (result.job.reportId !== id || jobStorage(result.job) !== storage || result.report &&
       (result.report.id !== id || processingStorage(result.report) !== storage || report && processingSourceKey(report) !== processingSourceKey(result.report)))
-    throw Object.assign(new Error("Der Auftrag gehört zu einem anderen Meeting-Speicherort."), { status: 409 });
+    throw Object.assign(new Error("Der Verarbeitungsstand passt nicht zum Speicherort dieses Meetings. Öffne das Meeting erneut aus der Übersicht."), { status: 409 });
   return result;
 }
 export const submitServerProcessing = async (report: ReportData, options: ProcessingOptions) =>
   checkedResult(await request<ProcessingResult>(`/${encodeURIComponent(report.id)}`, { report: projectReport(report), ...options }), report.id, processingStorage(report), report);
 export const getServerProcessing = async (id: string, report?: ReportData) => {
-  if (report && report.id !== id) throw new Error("Meeting-ID stimmt nicht mit dem Bericht überein.");
+  if (report && report.id !== id) throw new Error("Die Verarbeitung kann diesem Bericht nicht zugeordnet werden. Öffne das Meeting erneut aus der Übersicht.");
   return checkedResult(await request<ProcessingResult>(`/${encodeURIComponent(id)}${report ? `?source=${encodeURIComponent(processingSourceKey(report))}` : ''}`), id, report ? processingStorage(report) : 'google', report);
 };
 /** Discovery selects a namespace, but is not evidence of a known report's source. */
@@ -71,6 +71,6 @@ export const listServerProcessing = () => request<{ jobs: ProcessingJobView[] }>
  * forget must stop deletion: retaining the entry is safer than resurrection. */
 export async function forgetServerProcessing(owner: string, id: string, report?: ReportData) {
   if (auth.currentUser?.uid !== owner) throw new Error("Das angemeldete Konto hat sich geändert.");
-  if (report && report.id !== id) throw new Error("Meeting-ID stimmt nicht mit dem Bericht überein.");
+  if (report && report.id !== id) throw new Error("Die Verarbeitung kann diesem Bericht nicht zugeordnet werden. Öffne das Meeting erneut aus der Übersicht.");
   return request<{ forgotten: true }>(`/${encodeURIComponent(id)}/forget`, report ? { source: processingSourceKey(report) } : {});
 }

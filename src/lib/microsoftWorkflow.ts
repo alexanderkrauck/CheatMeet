@@ -43,7 +43,7 @@ export async function backupMicrosoftDraft(
 ) {
   const { owner, run } = operation();
   const report = draft.report;
-  if (!report.home) throw Error("OneDrive-Speicherort fehlt.");
+  if (!report.home) throw Error("Für dieses Meeting ist kein OneDrive-Speicherort hinterlegt. Öffne das Meeting erneut aus der Übersicht und prüfe den Speicherort.");
   const stored = await run(() => getLocal(owner, report.id, { index: "meetings" }));
   let expected = expectedUpdatedAt === undefined ? stored?.report.updatedAt ?? null : expectedUpdatedAt;
   if ((stored?.report.updatedAt ?? null) !== expected ||
@@ -116,7 +116,7 @@ export async function backupMicrosoftDraft(
 }
 export async function syncMicrosoftReport(report: ReportData) {
   const { owner, run } = operation();
-  if (!report.home) throw Error("OneDrive-Speicherort fehlt.");
+  if (!report.home) throw Error("Für dieses Meeting ist kein OneDrive-Speicherort hinterlegt. Öffne das Meeting erneut aus der Übersicht und prüfe den Speicherort.");
   const stored = await run(() => getLocal(owner, report.id, { index: "meetings" }));
   if (transcriptIsElsewhere(report) || stored?.report.transcriptStale)
     throw Error(

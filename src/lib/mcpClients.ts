@@ -38,7 +38,7 @@ async function identity() {
 const failed = () =>
   new ConnectError(
     "failed",
-    "Das hat nicht geklappt. Bitte später erneut versuchen.",
+    "CheatMeet konnte die Anfrage deines Assistenten nicht abschließen. Starte die Verbindung im Assistenten später erneut. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
   );
 
 export async function loadRequest(request: string): Promise<ConsentRequest> {

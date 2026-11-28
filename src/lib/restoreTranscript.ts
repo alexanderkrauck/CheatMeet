@@ -42,14 +42,14 @@ export async function restoreReportTranscript(
     throw new ReportConflictError();
   if (initial?.dirty)
     throw new Error(
-      "Nicht synchronisierte Änderungen bleiben erhalten. Bitte zuerst speichern und dann das Transkript laden.",
+      "Deine Änderungen sind noch nicht vollständig gespeichert. Speichere sie zuerst und wähle danach „Transkript aus Archiv laden“. Es wurde nichts überschrieben.",
     );
   const base = initial?.report ?? report;
   let restored: ReportData;
   if (base.home) {
     const home = microsoftHome(base.home);
     if (!home.folderId)
-      throw new Error("Der angeheftete OneDrive-Meetingordner fehlt.");
+      throw new Error("CheatMeet kann das Transkript nicht laden, weil kein Ordner für dieses Meeting hinterlegt ist. Prüfe den ursprünglichen Speicherort des Meetings in OneDrive. Kannst du das Transkript weiterhin nicht laden, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
     const reportId =
       home.reportId ||
       (await run(() => listOneDriveItems(home, home.folderId!))).find(
@@ -57,16 +57,16 @@ export async function restoreReportTranscript(
       )?.id;
     if (!reportId)
       throw new Error(
-        "Keine Berichtsdaten im angehefteten OneDrive-Archiv gefunden.",
+        "Die Berichtsdatei fehlt im OneDrive-Ordner dieses Meetings. Prüfe, ob sie verschoben wurde oder im Papierkorb liegt.",
       );
     const blob = await run(() => downloadOneDrive(home, reportId));
     const raw = JSON.parse(await run(() => blob.text()));
     if (raw?.id !== report.id)
-      throw new Error("Die Archivdatei gehört zu einem anderen Meeting.");
+      throw new Error("Die Archivdatei gehört zu einem anderen Meeting. Es wurde nichts ersetzt. Öffne das gewünschte Meeting aus der Übersicht.");
     restored = fromArchive(raw, { home: { ...home, reportId } });
   } else {
     if (!base.driveFolderId)
-      throw new Error("Der angeheftete Google-Drive-Meetingordner fehlt.");
+      throw new Error("Für dieses Meeting ist kein Google-Drive-Ordner hinterlegt. Versuche, das Meeting aus seinem ursprünglichen Ordner in Google Drive wiederherzustellen.");
     const token = await run(() => ensureDriveToken());
     if (!token)
       throw new Error(
@@ -79,7 +79,7 @@ export async function restoreReportTranscript(
       ));
     if (!reportId)
       throw new Error(
-        "Keine Berichtsdaten im angehefteten Google-Drive-Archiv gefunden.",
+        "Die Berichtsdatei fehlt im Google-Drive-Ordner dieses Meetings. Prüfe, ob sie verschoben wurde oder im Papierkorb liegt.",
       );
     const blob = await run(() => downloadDriveFile(reportId, token));
     const raw = JSON.parse(await run(() => blob.text()));
@@ -89,7 +89,7 @@ export async function restoreReportTranscript(
       (raw.driveReportId && raw.driveReportId !== reportId)
     )
       throw new Error(
-        "Die Archivdatei gehört zu einem anderen Meeting oder Speicherort.",
+        "Die Berichtsdatei passt nicht zu diesem Meeting oder seinem Speicherort. Es wurde nichts ersetzt. Öffne das gewünschte Meeting aus der Übersicht.",
       );
     restored = fromArchive(raw, {
       driveFolderId: base.driveFolderId,
@@ -112,7 +112,7 @@ export async function restoreReportTranscript(
   const hydrated = mergeRestoredReport(current, restored);
   if (!hydrated)
     throw new Error(
-      "Das Archiv enthält nicht die erwartete Transkriptversion oder lokale Änderungen müssen zuerst gesichert werden. Es wurde nichts überschrieben.",
+      "CheatMeet konnte das Transkript nicht aus dem Archiv übernehmen. Es wurde nichts überschrieben. Prüfe die gespeicherten Fassungen auf diesem Gerät und im Dateiarchiv.",
     );
   if (hydrated.home && restored.home)
     hydrated.home = {

@@ -26,7 +26,7 @@ const newestFirst = (entries: IndexEntry[]) =>
 const hasTranscript = (entry: IndexEntry) => (entry.transcriptChars ?? 0) > 0;
 
 const NOT_FOUND = "Meeting nicht gefunden.";
-const DRIVE_REVOKED = "Der Google-Drive-Zugriff von CheatMeet wurde entzogen. Bitte in CheatMeet neu anmelden.";
+const DRIVE_REVOKED = "CheatMeet hat keinen Zugriff mehr auf Google Drive. Verbinde Google Drive in CheatMeet erneut und erlaube den Zugriff.";
 const DRIVE_DOWN = "Google Drive ist gerade nicht erreichbar. Bitte später erneut versuchen.";
 const INDEX_DOWN = "Die Meeting-Liste ist gerade nicht erreichbar. Bitte später erneut versuchen.";
 

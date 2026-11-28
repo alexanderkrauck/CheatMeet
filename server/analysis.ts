@@ -208,9 +208,9 @@ function analysisInstruction(preferences: string) {
 /** Same text-only analysis owner as the HTTP route. Worker retries happen in durable tasks,
  * not three 180s provider calls in one Cloud Run request. */
 export async function analyzeTranscript(transcription: string, preferences = "", options: Options = {}) {
-  if (!transcription.trim()) throw new RequestError(400, "Kein Transkript vorhanden.");
+  if (!transcription.trim()) throw new RequestError(400, "Für diese Zusammenfassung fehlt das Transkript. Öffne das Meeting und prüfe, ob ein Transkript gespeichert ist.");
   if (!options.createClient && !process.env.GEMINI_API_KEY)
-    throw new RequestError(503, "KI ist noch nicht eingerichtet.");
+    throw new RequestError(503, "Der KI-Dienst ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
   // attempts: 1 also keeps usage accounting exact: one metered call is one HTTP exchange (geminiUsage.ts).
   const client = options.createClient ? options.createClient() : new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY!, httpOptions: { timeout: options.timeoutMs ?? 120_000, retryOptions: { attempts: 1 } },
@@ -228,7 +228,7 @@ export async function analyzeTranscript(transcription: string, preferences = "",
         },
       }, options.usageContext || { owner: "", operation: "summary" }, recorderFor(options));
       try { return { ...validateAnalysis(JSON.parse(response.text || "")), transcription }; }
-      catch { throw new RequestError(502, "Die KI hat keinen vollständigen Bericht geliefert."); }
+      catch { throw new RequestError(502, "Der KI-Dienst hat keinen vollständigen Bericht geliefert. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung."); }
     } catch (error) {
       if (error instanceof RequestError || attempt >= attempts || ![408,429,500,502,503,504].includes((error as {status?:number}).status || 0)) throw error;
       await (options.sleep || ((ms:number)=>new Promise<void>(r=>setTimeout(r,ms))))(Math.min(8000,400*2**attempt));
@@ -254,7 +254,7 @@ export function createAnalysisRouter(options: Options = {}) {
     if (!options.createClient && !process.env.GEMINI_API_KEY)
       throw new RequestError(
         503,
-        "KI ist noch nicht eingerichtet. GEMINI_API_KEY in den Server-Secrets hinterlegen.",
+        "Der KI-Dienst ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
       );
     return options.createClient
       ? options.createClient()
@@ -286,10 +286,10 @@ export function createAnalysisRouter(options: Options = {}) {
           if (!error) return resolve();
           reject(
             (error as { code?: string }).code === "LIMIT_FILE_SIZE"
-              ? new RequestError(413, "Die Audiodatei ist zu groß.")
+              ? new RequestError(413, "Die Audiodatei ist für diese Verarbeitung zu groß. Wähle eine kleinere Audiodatei.")
               : new RequestError(
                   400,
-                  "Der Upload konnte nicht gelesen werden.",
+                  "CheatMeet konnte die gesendete Audiodatei nicht lesen. Wähle die Datei erneut aus und versuche es noch einmal.",
                 ),
           );
         }),
@@ -324,7 +324,7 @@ export function createAnalysisRouter(options: Options = {}) {
     if (remote.state !== "ACTIVE" || !remote.uri)
       throw new RequestError(
         502,
-        "Die KI konnte die Mediendatei nicht verarbeiten.",
+        "Der KI-Dienst konnte die Audiodatei nicht verarbeiten. Prüfe, ob sich die Datei abspielen lässt, und versuche es erneut.",
       );
     return remote;
   }
@@ -333,9 +333,9 @@ export function createAnalysisRouter(options: Options = {}) {
     file: Express.Multer.File | undefined,
   ): Express.Multer.File {
     if (!file || !file.size)
-      throw new RequestError(400, "Eine Audioaufnahme ist erforderlich.");
+      throw new RequestError(400, "Für die Transkription fehlt eine Audioaufnahme.");
     if (!isAudioMimeType(file.mimetype))
-      throw new RequestError(415, "Dieses Audioformat wird nicht unterstützt.");
+      throw new RequestError(415, "Dieses Audioformat wird nicht unterstützt. Wähle eine Audiodatei in einem anderen Format.");
     return file;
   }
 
@@ -366,7 +366,7 @@ export function createAnalysisRouter(options: Options = {}) {
     const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
     const transcript = textOf(body.transcript).trim().slice(-MAX_ASSIST_CONTEXT_CHARS);
     if (needsTranscript && !transcript)
-      throw new RequestError(400, "Es liegt noch kein Transkript vor.");
+      throw new RequestError(400, "Es liegt noch kein Transkript vor. Warte, bis die ersten gesprochenen Beiträge im Transkript erscheinen.");
     const { prompt, schema } = read(body, transcript);
     const client = getAi();
     const response = await withRetry(() =>
@@ -401,13 +401,13 @@ export function createAnalysisRouter(options: Options = {}) {
       const owner = await authenticate(req);
       const body = req.body as { facts?: ConsentInput; instructions?: unknown };
       if (!body.facts || typeof body.facts !== "object")
-        throw new RequestError(400, "Die Angaben zur Aufnahme fehlen.");
+        throw new RequestError(400, "CheatMeet fehlen Angaben für den Einwilligungshinweis. Die Standardfassung bleibt unverändert.");
       // Normalised server-side: consentFacts is total and applies every cap,
       // so the prompt's size is a function of the templates rather than of
       // whatever the request body happened to contain.
       const facts = consentFacts(body.facts);
       if (drafting.has(owner))
-        throw new RequestError(429, "Es läuft bereits eine Formulierung.");
+        throw new RequestError(429, "Der Einwilligungshinweis wird gerade umformuliert. Bitte warte auf das Ergebnis.");
       const instructions = (Array.isArray(body.instructions) ? body.instructions : [])
         .map((line: unknown) => String(line || "").trim())
         .filter(Boolean)
@@ -463,7 +463,7 @@ Gib ein JSON-Objekt mit den Feldern ${CONSENT_ORDER.join(", ")} zurück.`;
         if (!Object.keys(parts).length)
           throw new RequestError(
             502,
-            "Die Formulierung kam unbrauchbar zurück. Der Standardtext bleibt gültig.",
+            "Die neue Fassung enthält nicht alle nötigen Angaben. Du kannst den Standardtext weiter verwenden.",
           );
         // Phrasing only: the caller assembles, because the facts on screen
         // can have changed since the request was sent.
@@ -559,16 +559,18 @@ Gib ein JSON-Objekt mit den Feldern ${CONSENT_ORDER.join(", ")} zurück.`;
 
   function fail(res: express.Response, error: unknown, context: string) {
     const providerStatus = (error as { status?: number })?.status;
-    // 402: the provider's prepaid credit is used up. Not retried here, but for
-    // the user it is the same as an exhausted quota, not a failed request.
+    // A 402 concerns CheatMeet's prepaid credit, not the person asking.
     if (
       !(error instanceof RequestError) &&
       (RETRYABLE.has(providerStatus ?? 0) || providerStatus === 402)
     ) {
       console.error(`${context}: provider unavailable (${providerStatus})`);
       res.status(503).json({
-        error:
-          "Die KI ist gerade überlastet oder das Kontingent ist aufgebraucht. Bitte später erneut versuchen.",
+        error: providerStatus === 402
+          ? "Das Guthaben von CheatMeet beim KI-Dienst ist aufgebraucht. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung."
+          : providerStatus === 429
+            ? "Der KI-Dienst begrenzt gerade Anfragen. Bitte später erneut versuchen."
+            : "Der KI-Dienst ist gerade nicht verfügbar. Bitte später erneut versuchen.",
       });
       return;
     }
@@ -577,7 +579,7 @@ Gib ein JSON-Objekt mit den Feldern ${CONSENT_ORDER.join(", ")} zurück.`;
       error:
         error instanceof RequestError
           ? error.message
-          : "Die Verarbeitung ist fehlgeschlagen.",
+          : "CheatMeet konnte diese KI-Anfrage nicht abschließen. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
     });
   }
 
@@ -764,7 +766,7 @@ Gib ein JSON-Objekt mit den Feldern ${CONSENT_ORDER.join(", ")} zurück.`;
         console.error("Analysis validation failed:", response.text);
         throw new RequestError(
           502,
-          "Die KI hat keinen vollständigen Bericht geliefert.",
+          "Der KI-Dienst hat keinen vollständigen Bericht geliefert. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
         );
       }
       // A transcript supplied by the recording is authoritative over any

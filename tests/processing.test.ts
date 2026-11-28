@@ -491,21 +491,76 @@ it('names the AI service only when the summary call itself failed',async()=>{
   const ai=await atAnalysis();
   ai.analyze.mockRejectedValue(refusal());
   await ai.untilNotRunning();
-  expect(await text(ai)).toMatch(/^Der KI-Dienst nimmt derzeit keine Aufträge an .+ stündlich automatisch weiter/);
+  expect(await text(ai)).toMatch(/^Der KI-Dienst begrenzt gerade Anfragen\. .+ stündlich automatisch weiter/);
   // The archive refuses before the summary is asked for.
   const archive=await atAnalysis();
   archive.io.readCheckpoint.mockRejectedValue(failing(503));
   await archive.untilNotRunning();
-  expect(await text(archive)).toMatch(/^Ein angebundener Dienst nimmt derzeit keine Aufträge an .+ stündlich automatisch weiter/);
+  expect(await text(archive)).toMatch(/^Ein Dienst für die Verarbeitung ist gerade nicht verfügbar\. .+ stündlich automatisch weiter/);
   expect(archive.analyze).not.toHaveBeenCalled();
   const missing=await atAnalysis();
   missing.io.readCheckpoint.mockRejectedValue(failing(404));
   await missing.attempt();
-  expect(await text(missing)).toBe('Ein angebundener Dienst hat den Auftrag abgelehnt (Status 404). Bitte die Konfiguration prüfen.');
+  expect(await text(missing)).toBe(`Ein Dienst für die Verarbeitung hat die Anfrage abgelehnt. ${KEPT} Bitte schick ${TELL} (Technisches Detail: Schritt Zusammenfassung, Status 404)`);
   const rejected=await atAnalysis();
   rejected.analyze.mockRejectedValue(failing(400));
   await rejected.attempt();
-  expect(await text(rejected)).toBe('Der KI-Dienst hat den Auftrag abgelehnt (Status 400). Bitte die Konfiguration prüfen.');
+  expect(await text(rejected)).toBe(`Der KI-Dienst hat die Anfrage abgelehnt. ${KEPT} Bitte schick ${TELL} (Technisches Detail: Schritt Zusammenfassung, Status 400)`);
+});
+const KEPT='Was bisher gespeichert wurde, bleibt erhalten.';
+const TELL='dem Betreiber von CheatMeet einen Screenshot dieser Meldung.';
+const GAVE_UP=`Die Verarbeitung wurde nach mehreren Versuchen beendet. ${KEPT} Du kannst es später erneut versuchen. Bleibt das Problem bestehen, schick bitte ${TELL}`;
+it.each([
+  [402,'Das Guthaben von CheatMeet beim KI-Dienst ist aufgebraucht.'],
+  [429,'Der KI-Dienst begrenzt gerade Anfragen.'],
+  [503,'Der KI-Dienst ist gerade nicht verfügbar.'],
+])('explains why the report is waiting (%s) without telling the user to retry',async(status,cause)=>{
+  const h=await atAnalysis();
+  h.analyze.mockRejectedValue(refusal(status));
+  await h.attempt();
+  const waiting=(await h.call('/processing/meeting-1')).body.job;
+  expect(waiting.state).toBe('analyzing');
+  expect(waiting.message).toBe(`${cause} Neuer Versuch folgt automatisch …`);
+  expect(waiting.error).toBe(`${cause} CheatMeet versucht es automatisch erneut. ${KEPT}`);
+  h.elapse(20);
+  await h.untilNotRunning();
+  const parked=(await h.call('/processing/meeting-1')).body.job.error;
+  expect(parked).toBe(`${cause} CheatMeet versucht es stündlich automatisch weiter. ${KEPT} ${status===402 ? 'Bitte schick' : 'Bleibt das Problem bestehen, schick bitte'} ${TELL} (Technisches Detail: Schritt Zusammenfassung, Status ${status})`);
+  h.elapse(35*86400);await h.attempt();
+  const expired=(await h.call('/processing/meeting-1')).body.job.error;
+  expect(expired).toBe(`${cause} Nach 35 Tagen ohne Erfolg hat CheatMeet die automatischen Versuche beendet. ${KEPT} Du kannst es später erneut versuchen. Bleibt das Problem bestehen, schick bitte ${TELL} (Technisches Detail: Schritt Zusammenfassung, Status ${status})`);
+  for(const shown of [waiting.message,waiting.error,parked,expired])expect(shown).not.toMatch(/Auftrag|Aufträge|Konfiguration|Dienstfehler|spending cap/);
+});
+it('says that processing gave up after repeated failures, and that it can be started again',async()=>{
+  const {ProcessingError}=await import('../server/processing');
+  const job=async(h:{call:(path:string)=>Promise<{body:any}>})=>(await h.call('/processing/meeting-1')).body.job;
+  const timeouts=await atAnalysis();
+  timeouts.analyze.mockRejectedValue(Error('timeout'));
+  await timeouts.attempt();
+  // The progress headline is what the user sees between attempts.
+  expect(await job(timeouts)).toMatchObject({state:'analyzing',message:'Die Zusammenfassung ist noch nicht fertig. Neuer Versuch folgt automatisch …',error:`Ein Schritt hat nicht geklappt. Der Server versucht es automatisch erneut. ${KEPT}`});
+  let messageDuringAttempt: string | undefined;
+  timeouts.analyze.mockImplementationOnce(async () => {
+    messageDuringAttempt=(await job(timeouts)).message;
+    throw Error('timeout');
+  });
+  timeouts.elapse(timeouts.queue.mock.calls.at(-1)![1]!);
+  await timeouts.attempt();
+  expect(messageDuringAttempt).toBe('Bericht wird erstellt …');
+  for(let n=0;n<6;n++)await timeouts.attempt();
+  expect(await job(timeouts)).toMatchObject({state:'error',error:`${GAVE_UP} (Technisches Detail: Schritt Zusammenfassung)`});
+  // A cause the server names itself keeps its own words; the outcome is added once the attempts are used up.
+  const storage=await atAnalysis();
+  storage.io.readCheckpoint.mockRejectedValue(new ProcessingError(502,'Drive hat den Upload nicht bestätigt.'));
+  await storage.attempt();
+  expect(await job(storage)).toMatchObject({state:'analyzing',error:'Drive hat den Upload nicht bestätigt.'});
+  for(let n=0;n<7;n++)await storage.attempt();
+  expect(await job(storage)).toMatchObject({state:'error',error:`Drive hat den Upload nicht bestätigt. ${GAVE_UP} (Technisches Detail: Schritt Zusammenfassung, Status 502)`});
+  // A cause that ends the run at once already says what to do: nothing is added.
+  const grant=await atAnalysis();
+  grant.io.readCheckpoint.mockRejectedValue(new ProcessingError(401,'Bitte Google erneut verbinden.',true));
+  await grant.attempt();
+  expect(await job(grant)).toMatchObject({state:'blocked',error:'Bitte Google erneut verbinden.'});
 });
 it.each([402,429,503])('counts a storage refusal (%s) after a paid analysis against the eight attempts',async status=>{
   const h=await atAnalysis();

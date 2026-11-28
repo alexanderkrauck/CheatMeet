@@ -64,7 +64,7 @@ export function prepareTranscript(
       const stored = await getDraft(draft.report.home ? `${owner}:microsoft` : owner, draft.report.id, true);
       assertOwner();
       if (stored?.report.speech?.phase !== "final")
-        throw new Error("Transkript fehlt.");
+        throw new Error("Für dieses Meeting ist kein Transkript verfügbar. Ohne Transkript kann CheatMeet keine Zusammenfassung erstellen.");
       const latest = await getLocal(owner, draft.report.id, { index: draft.report.home ? "meetings" : "reports" });
       assertOwner();
       if ((latest?.report.updatedAt ?? null) !== (stored.report.updatedAt ?? null)) throw new ReportConflictError();
@@ -142,7 +142,7 @@ export function prepareTranscript(
       const data = await response.json();
       assertOwner();
       if (!response.ok && response.status !== 404)
-        throw new Error(data.error || "Transkription fehlgeschlagen.");
+        throw new Error(data.error || "CheatMeet konnte den Stand der Transkription nicht abrufen. Versuche später erneut, den Bericht zu erstellen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
       return { response, data };
     };
     let { response, data } = await request();
@@ -163,7 +163,7 @@ export function prepareTranscript(
       } else {
         if (!draft.audio)
           throw new Error(
-            "Für die Transkription fehlt die importierte Audiodatei.",
+            "CheatMeet kann die importierte Audiodatei nicht mehr finden. Wenn die Originaldatei noch vorhanden ist, kannst du sie erneut importieren.",
           );
         if (draft.audio.size > 30 * 1024 * 1024)
           throw new Error("Diese Aufnahme bitte zuerst in Drive sichern.");
@@ -185,7 +185,7 @@ export function prepareTranscript(
     while (data.state !== "completed") {
       if (Date.now() >= deadline)
         throw new Error(
-          "Die Transkription braucht länger. Später erneut öffnen; der bestehende Auftrag wird weiter abgefragt.",
+          "Die Transkription dauert länger als erwartet. Versuche später erneut, den Bericht zu erstellen. CheatMeet prüft zuerst die bereits gestartete Transkription.",
         );
       await new Promise((resolve) => setTimeout(resolve, 3000));
       ({ data } = await request());
@@ -197,7 +197,7 @@ export function prepareTranscript(
       !Array.isArray(speech.turns) ||
       speech.turns.some((t) => !t.final || typeof t.text !== "string")
     )
-      throw new Error("Kein Transkript erhalten.");
+      throw new Error("Der Transkriptionsdienst hat kein vollständiges Transkript geliefert. Das Ergebnis wurde nicht übernommen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
     speech = recorded
       ? reconcileSpeakers(draft.speakerReference || report.speech!, speech)
       : { ...speech, speakerReview: "skipped" };

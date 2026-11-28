@@ -73,7 +73,7 @@ async function post(route: string, body: unknown, timeoutMs: number, usage?: Mee
   const data = await response.json().catch(() => ({}));
   check();
   if (!response.ok)
-    throw new Error(data.error || `Anfrage fehlgeschlagen (${response.status}).`);
+    throw new Error(data.error || `CheatMeet konnte die Anfrage an den Assistenten nicht abschließen. Bitte versuche es später erneut. (Technisches Detail: Status ${response.status})`);
   return data;
 }
 

@@ -89,7 +89,7 @@ describe("calendar provider facade", () => {
       ).toBe('"revision-1"');
       await expect(
         updateEventDescription({ ...event, etag: undefined }, "Summary"),
-      ).rejects.toThrow("Version");
+      ).rejects.toThrow("konnte die aktuelle Fassung des Termins nicht bestätigen");
       expect(fetcher).toHaveBeenCalledOnce();
       await updateEventDescription(
         {

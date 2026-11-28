@@ -21,9 +21,9 @@ interface Options {
 class UploadError extends Error {
   constructor(public status: number, message: string, public retryAfter?: string) { super(message); }
 }
-const invalid = () => new UploadError(400, 'Ungültige Uploadangaben.');
-const conflict = () => new UploadError(409, 'Die Datei ist unvollständig oder wurde inzwischen geändert. Bitte erneut prüfen.');
-const expired = () => new UploadError(410, 'Die Uploadsitzung ist abgelaufen. Bitte neu starten.');
+const invalid = () => new UploadError(400, 'CheatMeet konnte das Speichern der Datei in OneDrive mit diesen Angaben nicht starten. Öffne das Meeting erneut und versuche es noch einmal.');
+const conflict = () => new UploadError(409, 'Die Datei in OneDrive ist unvollständig oder hat sich inzwischen geändert. Prüfe die aktuelle Datei, bevor du erneut speicherst.');
+const expired = () => new UploadError(410, 'Die Zeit zum Übertragen der Datei an OneDrive ist abgelaufen. Bitte starte das Speichern erneut.');
 const denied = () => new UploadError(403, 'Bitte den Microsoft-Zugriff erneut freigeben.');
 const enc = encodeURIComponent;
 const identifier = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 512 && !/[\s/\\?#:\x00-\x1f]/.test(v);
@@ -63,7 +63,7 @@ export function createMicrosoftUploadRouter(options: Options = {}): express.Rout
     if (r.status === 401 || r.status === 403) throw denied();
     if (r.status === 429) throw new UploadError(429,'Microsoft begrenzt gerade die Anfragen. Bitte später erneut versuchen.',r.headers.get('retry-after') || undefined);
     if (r.status === 409 || r.status === 412) throw conflict();
-    throw new UploadError(502,'Microsoft konnte den Upload nicht bestätigen. Bitte erneut versuchen.');
+    throw new UploadError(502,'OneDrive hat das Speichern der Datei nicht bestätigt. Bitte erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
   };
   const graph = (token: string, route: string, init: RequestInit = {}) => request('https://graph.microsoft.com/v1.0'+route,{...init,headers:{'Content-Type':'application/json',...init.headers,Authorization:`Bearer ${token}`}});
   const route = (run: (owner: string, req: express.Request, res: express.Response)=>Promise<void>): express.RequestHandler => async (req,res) => {
@@ -73,7 +73,7 @@ export function createMicrosoftUploadRouter(options: Options = {}): express.Rout
       try { const token = /^Bearer (\S+)$/i.exec(req.headers.authorization || '')?.[1]; if (!token) throw denied(); owner=(await (options.identify || firebaseAccountFor)(token)).uid; if (!owner) throw denied(); } catch { throw denied(); }
       await run(owner,req,res);
     } catch (e) {
-      const error = e instanceof UploadError ? e : new UploadError(503,'Microsoft ist gerade nicht erreichbar. Bitte erneut versuchen.');
+      const error = e instanceof UploadError ? e : new UploadError(503,'CheatMeet konnte das Speichern in OneDrive gerade nicht abschließen. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
       if (error.retryAfter) res.set('Retry-After',error.retryAfter);
       res.status(error.status).json({error:error.message});
     }
@@ -108,7 +108,7 @@ export function createMicrosoftUploadRouter(options: Options = {}): express.Rout
       body:JSON.stringify({item:{'@microsoft.graph.conflictBehavior':b.itemId ? 'replace' : 'fail',name:b.name},...(b.itemId ? {deferCommit:true} : {})})
     }); check(session);
     const s = await session.json();
-    if (!safeUploadUrl(s.uploadUrl) || !Number.isFinite(Date.parse(s.expirationDateTime)) || Date.parse(s.expirationDateTime) <= now()) throw new UploadError(502,'Microsoft hat keine sichere Uploadsitzung geliefert.');
+    if (!safeUploadUrl(s.uploadUrl) || !Number.isFinite(Date.parse(s.expirationDateTime)) || Date.parse(s.expirationDateTime) <= now()) throw new UploadError(502,'CheatMeet hat keinen sicheren Link zum Speichern in OneDrive erhalten. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
     const handle = randomBytes(32).toString('base64url');
     const d: UploadDocument = {owner,connectionId:b.connectionId,driveId:b.driveId,parentId:b.parentId,name:b.name,size:b.size,uploadUrl:s.uploadUrl,expirationDateTime:s.expirationDateTime,createdAt,
       ...(b.reportId ? {reportId:b.reportId}:{}),...(b.itemId ? {itemId:b.itemId,initialEtag:b.etag}:{})};
@@ -116,10 +116,10 @@ export function createMicrosoftUploadRouter(options: Options = {}): express.Rout
   }));
   const load = async (owner: string, body: unknown) => {
     const handle = (body as {handle?: unknown} | null)?.handle;
-    if (typeof handle !== 'string' || !/^[\w-]{43}$/.test(handle)) throw new UploadError(404,'Uploadsitzung nicht gefunden.');
+    if (typeof handle !== 'string' || !/^[\w-]{43}$/.test(handle)) throw new UploadError(404,'CheatMeet konnte die Übertragung an OneDrive nicht fortsetzen. Bitte starte das Speichern erneut.');
     const doc = await docs().get(handle);
-    if (!doc || doc.owner !== owner) throw new UploadError(404,'Uploadsitzung nicht gefunden.');
-    if (!safeUploadUrl(doc.uploadUrl)) throw new UploadError(502,'Ungültige Uploadsitzung.');
+    if (!doc || doc.owner !== owner) throw new UploadError(404,'CheatMeet konnte die Übertragung an OneDrive nicht fortsetzen. Bitte starte das Speichern erneut.');
+    if (!safeUploadUrl(doc.uploadUrl)) throw new UploadError(502,'CheatMeet konnte die gespeicherte Übertragung an OneDrive nicht lesen. Bitte starte das Speichern erneut.');
     const token = await access(owner,doc.connectionId);
     return {handle,doc,token};
   };
@@ -135,7 +135,7 @@ export function createMicrosoftUploadRouter(options: Options = {}): express.Rout
         const [start,end] = v.split('-');
         return Number.isSafeInteger(Number(start)) && Number(start) <= doc.size &&
           (!end || (Number.isSafeInteger(Number(end)) && Number(end) >= Number(start) && Number(end) < doc.size));
-      })) throw new UploadError(502,'Ungültiger Uploadfortschritt von Microsoft.');
+      })) throw new UploadError(502,'OneDrive hat nicht gemeldet, welcher Teil der Datei angekommen ist. Bitte versuche erneut zu speichern.');
     doc.expirationDateTime = s.expirationDateTime;
     await save(handle,doc);
     if (Date.parse(s.expirationDateTime) <= now()) throw expired();
@@ -189,7 +189,7 @@ export function createMicrosoftUploadRouter(options: Options = {}): express.Rout
   // Parser failures must not expose Express HTML, request bodies or signed URLs.
   router.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction)=>{
     const status = (error as {status?:number})?.status;
-    res.status(status === 413 ? 413 : 400).set('Cache-Control','no-store').json({error:'Ungültige Uploadanfrage.'});
+    res.status(status === 413 ? 413 : 400).set('Cache-Control','no-store').json({error:'CheatMeet konnte die Datei nicht wie angefordert in OneDrive speichern. Bitte erneut versuchen.'});
   });
   return router;
 }

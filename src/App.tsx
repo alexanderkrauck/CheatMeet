@@ -139,7 +139,7 @@ export default function App() {
             {revoked} Deine Anmeldung bleibt erhalten.
             <button type="button" className="btn" onClick={() => void connectGoogle()
               .then(() => setRevoked(""))
-              .catch((error) => setRevoked(error instanceof Error ? error.message : "Drive konnte nicht verbunden werden."))}>
+              .catch((error) => setRevoked(error instanceof Error ? error.message : "CheatMeet konnte Google Drive nicht verbinden. Wähle „Google Drive erneut verbinden“ und erlaube den Zugriff."))}>
               Google Drive erneut verbinden
             </button>
           </div>

@@ -85,7 +85,7 @@ export function fromArchive(
   ids: { driveFolderId: string; driveReportId: string } | { home: MicrosoftHome },
 ): ReportData {
   const raw = value as Record<string, unknown> & { archive?: unknown };
-  if (!raw || typeof raw !== "object") throw new Error("Ungültige Berichtsdaten");
+  if (!raw || typeof raw !== "object") throw new Error("CheatMeet konnte die Berichtsdatei im Archiv nicht lesen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung. (Technisches Detail: Berichtsdatei nicht lesbar)");
   const envelope = raw.archive as { version?: unknown } | undefined;
   if (
     envelope &&
@@ -105,19 +105,19 @@ export function fromArchive(
     typeof raw.date !== "string" ||
     !Number.isFinite(Date.parse(raw.date))
   )
-    throw new Error("Ungültige Berichtsdaten");
-  if (raw.home && !("home" in ids)) throw new Error("Microsoft-Archiv benötigt einen ausdrücklich gewählten OneDrive-Speicherort.");
+    throw new Error("CheatMeet konnte die Berichtsdatei im Archiv nicht lesen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung. (Technisches Detail: Berichtsdatei nicht lesbar)");
+  if (raw.home && !("home" in ids)) throw new Error("Zum Öffnen dieses Berichts muss sein OneDrive-Ordner ausgewählt sein. Wähle den Ordner, in dem das Meeting gespeichert wurde.");
   // Validate what report views render before admitting external JSON.
   if (
     raw.takeaways !== undefined &&
     (!Array.isArray(raw.takeaways) ||
       !raw.takeaways.every((item: unknown) => typeof item === "string"))
   )
-    throw new Error("Ungültige Berichtsinhalte");
+    throw new Error("Die Berichtsdatei im Archiv enthält unvollständige oder ungültige Angaben. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
   if (raw.todos !== undefined && !Array.isArray(raw.todos))
-    throw new Error("Ungültige Berichtsinhalte");
+    throw new Error("Die Berichtsdatei im Archiv enthält unvollständige oder ungültige Angaben. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
   if (raw.rawAudioUrl !== undefined && typeof raw.rawAudioUrl !== "string")
-    throw new Error("Ungültige Audioreferenz");
+    throw new Error("CheatMeet konnte die Originalaufnahme anhand der Berichtsdatei nicht zuordnen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
 
   const summary = typeof raw.summary === "string" ? raw.summary : "";
   const updatedAt =
@@ -169,7 +169,7 @@ export function fromArchive(
   const home = "home" in ids ? microsoftHome(ids.home) : undefined;
   const storedHome = raw.home ? microsoftHome(raw.home) : undefined;
   if (home && storedHome && (["driveId", "rootId", "folderId", "reportId"] as const).some(k => storedHome[k] && home[k] && storedHome[k] !== home[k])) {
-    throw new Error("Die Dateireferenzen passen nicht zum gewählten Archiv.");
+    throw new Error("Die gespeicherten Dateien passen nicht zum ausgewählten Dateiarchiv. Öffne den Bericht über die Übersicht oder den ursprünglichen Ordner im Dateiarchiv.");
   }
   const legacy = !home;
   const report: ReportData = {

@@ -338,7 +338,7 @@ export default function RecordPage() {
       const event = await getEvent(requestedBinding.calendarId || "primary", requestedEvent,
         requestedBinding.provider, requestedBinding.connectionId);
       if (!current()) return;
-      if (!event) throw new Error("Der gewünschte Termin ist nicht mehr verfügbar.");
+      if (!event) throw new Error("Der gewünschte Termin ist im Kalender nicht mehr verfügbar. Wähle „Ohne Termin fortfahren“, wenn du trotzdem aufnehmen möchtest.");
       setCaptureEvent(event);
       setSelectedEvent(event);
       setInvited(event.attendees);
@@ -493,7 +493,7 @@ export default function RecordPage() {
     if (!pageActive.current || !ownsSession() || unresolvedEvent.current || preparingReport.current) return;
     if (!homeReady) {
       setCaptureError(
-        "Bitte zuerst den Speicherort laden oder ausdrücklich im Speicherort-Menü wählen.",
+        "CheatMeet konnte keinen Speicherort für das Meeting bestimmen. Wähle im Menü „Speicherort“, wo du es sichern möchtest.",
       );
       return;
     }
@@ -514,7 +514,7 @@ export default function RecordPage() {
         }
         const token = await ensureDriveToken();
         if (!current()) return;
-        if (!token) throw new Error("Bitte zuerst Google Drive freigeben.");
+        if (!token) throw new Error("CheatMeet braucht Zugriff auf Google Drive, um das Meeting dort zu speichern. Verbinde Google Drive und erlaube den Zugriff.");
         await verifyDriveAccess(token);
       };
       // The explainer's confirmation click must reach getDisplayMedia without
@@ -752,7 +752,7 @@ export default function RecordPage() {
           >
             {error ||
               warning ||
-              "Offline · Aufnahme möglich. Zum Sichern in Drive benötigst du Internet."}
+              "Du bist offline und kannst trotzdem aufnehmen. Zum Speichern im Dateiarchiv brauchst du eine Internetverbindung."}
           </div>
         )}
         {eventUnresolved && (

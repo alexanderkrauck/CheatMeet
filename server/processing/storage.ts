@@ -6,7 +6,7 @@ export type StorageIO = ProcessingIO & {audio(j:ProcessingJob,r:ReportData):Prom
 export function storageIO(google:StorageIO,microsoft:StorageIO):StorageIO {
   const forJob=(j:Pick<ProcessingJob,'refs'>)=>{
     if(!j.refs.home)return google;
-    if(j.refs.home.provider!=='microsoft')throw new ProcessingError(400,'Unbekannter Meeting-Speicherdienst.');
+    if(j.refs.home.provider!=='microsoft')throw new ProcessingError(400,'CheatMeet konnte den Speicherdienst dieses Meetings nicht zuordnen. Öffne das Meeting erneut aus der Übersicht. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
     return microsoft;
   };
   return {

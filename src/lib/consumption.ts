@@ -162,7 +162,7 @@ export function useConsumption(range: UsageRange): ConsumptionView {
       .then((data) => accept(data, false))
       .catch((cause) => {
         if (!current() || cause instanceof ConsumptionLoadError && cause.code === "cancelled") return;
-        const failure = cause instanceof ConsumptionLoadError ? cause : new ConsumptionLoadError("Verbrauch konnte nicht geladen werden.", "load");
+        const failure = cause instanceof ConsumptionLoadError ? cause : new ConsumptionLoadError("Deine Nutzungsdaten konnten nicht geladen werden. Wähle „Erneut versuchen“.", "load");
         setState({ identity, key, data: failure.snapshot, loading: false, error: failure.message });
       });
     return () => controller.abort();
@@ -223,9 +223,9 @@ export async function loadConsumption(options: ConsumptionRequest): Promise<Cons
         method: "GET", headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: options.signal,
       });
       owned();
-      if (response.status === 403) throw new ConsumptionLoadError("Keine Berechtigung für diese Ansicht.", "forbidden");
+      if (response.status === 403) throw new ConsumptionLoadError("Dieses Konto hat keinen Zugriff auf die Nutzungsdaten. Prüfe, ob du mit dem richtigen Konto angemeldet bist. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.", "forbidden");
       if (response.status === 401) throw new ConsumptionLoadError("Bitte erneut anmelden.", "unauthorized");
-      if (!response.ok) throw new Error("Verbrauch konnte nicht geladen werden.");
+      if (!response.ok) throw new Error("Deine Nutzungsdaten konnten nicht geladen werden. Wähle „Erneut versuchen“.");
       const page = await response.json() as UsagePageData;
       owned();
       if (!page || page.historyComplete !== false ||
@@ -253,6 +253,6 @@ export async function loadConsumption(options: ConsumptionRequest): Promise<Cons
     // Even a rejected await may coincide with an account transition.
     owned();
     if (cause instanceof ConsumptionLoadError) throw cause;
-    throw new ConsumptionLoadError("Verbrauch konnte nicht vollständig geladen werden. Bitte erneut versuchen.", "load", result);
+    throw new ConsumptionLoadError("Deine Nutzungsdaten konnten nicht vollständig geladen werden. Die angezeigten Werte können unvollständig sein. Wähle „Erneut versuchen“.", "load", result);
   }
 }

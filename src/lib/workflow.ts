@@ -104,11 +104,11 @@ export async function analyzeDraft(draft: Draft, options: { expectedUpdatedAt?: 
   // Empty/failed live capture must never fall back to sending audio for ASR.
   if (draft.report.speech?.phase === "final" && !transcription) {
     if (draft.report.transcriptionOrigin === "live")
-      throw new Error("Kein Live-Transkript vorhanden. Die Aufnahme bleibt gesichert; es wird keine erneute Transkription gestartet.");
+      throw new Error("Ohne Live-Transkript kann CheatMeet keine Zusammenfassung erstellen. Die Aufnahme bleibt gesichert; CheatMeet startet keine neue Transkription.");
     return withCalendarFreshness(draft.report, { ...draft.report, summary: "Keine Sprache erkannt.", todos: [], takeaways: [], status: "completed", error: "" });
   }
   if (!transcription && !draft.audio)
-    throw new Error("Weder Transkript noch Audio vorhanden.");
+    throw new Error("CheatMeet kann keinen Bericht erstellen, weil weder Transkript noch Audiodatei verfügbar sind. Prüfe den Entwurf oder das Dateiarchiv.");
 
   const token = await run(() => auth.currentUser!.getIdToken());
   const preferences = await run(() => summaryPreferences(owner));
@@ -136,13 +136,13 @@ export async function analyzeDraft(draft: Draft, options: { expectedUpdatedAt?: 
 
   const data = await run(() =>
     response.json().catch(() => ({
-      error: "Der Server hat keine gültige Antwort geliefert.",
+      error: "CheatMeet konnte die Antwort für den Bericht nicht lesen. Bitte versuche später erneut, den Bericht zu erstellen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
     })),
   );
   
   if (!response.ok)
     throw new Error(
-      data.error || `Analyse fehlgeschlagen (${response.status}).`,
+      data.error || `CheatMeet konnte den Bericht nicht erstellen. Bitte später erneut versuchen. (Technisches Detail: Status ${response.status})`,
     );
     
   const analysed = validateAnalysis(data);
@@ -235,7 +235,7 @@ export async function syncReport(report: ReportData, token: string) {
   // worse than anything the cloud index can do: the archive is the last copy.
   if (transcriptIsElsewhere(report) || stored?.report.transcriptStale)
     throw new Error(
-      "Dieses Meeting liegt auf diesem Gerät nur als Kurzfassung vor. Bitte es zuerst aus Google Drive wiederherstellen.",
+      "Auf diesem Gerät fehlt das vollständige Meeting. Stelle es zuerst aus Google Drive wieder her, damit das dort gespeicherte Transkript nicht überschrieben wird.",
     );
   if (stored && (stored.report.updatedAt ?? null) !== (report.updatedAt ?? null))
     throw new ReportConflictError();
@@ -347,7 +347,7 @@ export async function restoreDraft(
 ): Promise<Draft> {
   const { run } = ownedOperation();
   if (report.home) {
-    if (!report.home.audioId) throw new Error("Keine Originalaufnahme in OneDrive vorhanden.");
+    if (!report.home.audioId) throw new Error("CheatMeet findet keine Originalaufnahme in OneDrive. Prüfe den Ordner dieses Meetings.");
     const audio = await run(() => downloadOneDrive(report.home!,report.home!.audioId!));
     return {report,audio};
   }

@@ -40,7 +40,7 @@ export async function loadDriveFolder(): Promise<DriveFolder | null> {
     getDoc(doc(db, "users", owner, "settings", "drive")),
     new Promise<never>((_, reject) => {
       timer = setTimeout(
-        () => reject(new Error("Einstellungen konnten nicht geladen werden.")),
+        () => reject(new Error("Der gespeicherte Google-Drive-Ordner konnte nicht geladen werden. Öffne die Einstellungen erneut. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.")),
         5000,
       );
     }),
@@ -125,7 +125,7 @@ function loadPicker(): Promise<void> {
         },
         onerror: () => {
           clearTimeout(timer);
-          reject(new Error("Google Picker konnte nicht geladen werden."));
+          reject(new Error("CheatMeet konnte die Google-Drive-Ordnerauswahl nicht öffnen. Prüfe deine Internetverbindung und versuche es erneut."));
         },
       });
     if ((window as any).gapi) ready();
@@ -135,7 +135,7 @@ function loadPicker(): Promise<void> {
       script.onload = ready;
       script.onerror = () => {
         clearTimeout(timer);
-        reject(new Error("Google-Ordnerauswahl ist nicht erreichbar."));
+        reject(new Error("Die Google-Drive-Ordnerauswahl ist gerade nicht verfügbar. Bitte später erneut versuchen."));
       };
       document.head.appendChild(script);
     }
@@ -178,7 +178,7 @@ export async function chooseDriveFolder(
         if (data.action === picker.Action.PICKED) {
           const selected = data.docs?.[0];
           if (!selected?.id)
-            reject(new Error("Es wurde kein gültiger Ordner ausgewählt."));
+            reject(new Error("CheatMeet konnte die Auswahl nicht übernehmen. Wähle den Google-Drive-Ordner erneut."));
           else
             getDriveFolder(selected.id, token)
               .then((folder) => {

@@ -193,7 +193,7 @@ function decodeCursor(value: unknown, context: CursorContext): UsagePosition | u
 }
 function unavailable(res: express.Response, error: unknown) {
   res.status(error instanceof UsageError ? error.status : 503).json({
-    error: error instanceof UsageError ? error.message : 'Verbrauchsdaten derzeit nicht verfügbar.',
+    error: error instanceof UsageError ? error.message : 'Deine Nutzungsdaten konnten gerade nicht geladen werden. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.',
   });
 }
 

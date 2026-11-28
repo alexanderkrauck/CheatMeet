@@ -98,7 +98,7 @@ export function createMicrosoftAuthService(options: MicrosoftAuthOptions = {}) {
   const config = configuration(options);
   let store = options.store;
   const docs = () => (store ||= defaultStore(options));
-  const requireConfigured = () => { if (!config.configured) throw new AuthError(503, "Microsoft ist noch nicht eingerichtet."); };
+  const requireConfigured = () => { if (!config.configured) throw new AuthError(503, "Die Microsoft-Verbindung ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung."); };
   const fetchImpl = options.fetchImpl || fetch;
   const client = options.createClient || ((cache?: string): MicrosoftClient => {
     const network = async <T>(url: string, method: string, opts?: { headers?: Record<string, string>; body?: string }) => {
@@ -219,17 +219,17 @@ export function createMicrosoftAuthRouter(options: MicrosoftAuthOptions = {}): e
       if (!owner) throw denied();
     } catch { res.status(401).json({ error: "Bitte erneut anmelden." }); return; }
     try {
-      if (req.method === "POST" && req.headers.origin && req.headers.origin !== service.origin) throw new AuthError(403, "Ungültiger Anfrageursprung.");
+      if (req.method === "POST" && req.headers.origin && req.headers.origin !== service.origin) throw new AuthError(403, "Öffne CheatMeet über die gewohnte App-Adresse und starte den Microsoft-Vorgang erneut.");
       await run(owner, req, res);
     } catch (error) {
       const known = error instanceof AuthError;
-      res.status(known ? error.status : 503).json({ error: known ? error.message : "Microsoft ist gerade nicht erreichbar. Bitte erneut versuchen." });
+      res.status(known ? error.status : 503).json({ error: known ? error.message : "CheatMeet konnte die Microsoft-Verbindung gerade nicht abrufen. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung." });
     }
   };
   router.get("/microsoft/config", (_req, res) => res.json({ configured: service.configured }));
   router.get("/microsoft/connections", authenticated(async (owner, _req, res) => res.json({ connections: await service.list(owner) })));
   router.post("/microsoft/connect", json, authenticated(async (owner, req, res) => {
-    if (req.body?.calendar !== undefined && typeof req.body.calendar !== "boolean") throw new AuthError(400, "Ungültige Kalenderfreigabe.");
+    if (req.body?.calendar !== undefined && typeof req.body.calendar !== "boolean") throw new AuthError(400, "CheatMeet konnte die Auswahl für den Outlook-Kalender nicht übernehmen. Starte die Microsoft-Verbindung erneut.");
     const start = await service.begin(owner, req.body?.calendar === true);
     res.cookie(COOKIE, start.browser, { httpOnly: true, secure: service.origin.startsWith("https:"), sameSite: "lax", path: CALLBACK, maxAge: STATE_LIFETIME });
     res.json({ url: start.url });
@@ -242,16 +242,16 @@ export function createMicrosoftAuthRouter(options: MicrosoftAuthOptions = {}): e
       connected = true;
     } catch { /* No raw OAuth errors, credentials or account information in the popup. */ }
     const scriptNonce = secret();
-    const payload = JSON.stringify({ source: "cheatmeet-microsoft-oauth", ...(connected ? { connected: true } : { error: "Microsoft-Verbindung fehlgeschlagen. Bitte erneut versuchen." }) });
+    const payload = JSON.stringify({ source: "cheatmeet-microsoft-oauth", ...(connected ? { connected: true } : { error: "CheatMeet konnte Microsoft nicht verbinden. Starte die Verbindung erneut und bestätige die Freigabe im Microsoft-Fenster. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung." }) });
     res.clearCookie(COOKIE, { httpOnly: true, secure: service.origin.startsWith("https:"), sameSite: "lax", path: CALLBACK });
     res.status(connected ? 200 : 400).set("Content-Security-Policy", `default-src 'none'; script-src 'nonce-${scriptNonce}'; frame-ancestors 'none'; base-uri 'none'`).type("html").send(`<!doctype html><meta charset="utf-8"><title>CheatMeet</title><p>Dieses Fenster kann geschlossen werden.</p><script nonce="${scriptNonce}">if(window.opener)window.opener.postMessage(${payload},${JSON.stringify(service.origin)});window.close();</script>`);
   });
   router.post("/microsoft/token", json, authenticated(async (owner, req, res) => {
-    if (req.body?.connectionId !== undefined && (typeof req.body.connectionId !== "string" || !req.body.connectionId || req.body.connectionId.length > 200)) throw new AuthError(400, "Ungültige Verbindung.");
+    if (req.body?.connectionId !== undefined && (typeof req.body.connectionId !== "string" || !req.body.connectionId || req.body.connectionId.length > 200)) throw new AuthError(400, "CheatMeet konnte die ausgewählte Microsoft-Verbindung nicht zuordnen. Lade die Verbindungen in den Einstellungen erneut.");
     res.json(await service.getAccess(owner, req.body?.connectionId));
   }));
   router.post("/microsoft/disconnect", json, authenticated(async (owner, req, res) => {
-    if (typeof req.body?.connectionId !== "string" || !req.body.connectionId || req.body.connectionId.length > 200) throw new AuthError(400, "Ungültige Verbindung.");
+    if (typeof req.body?.connectionId !== "string" || !req.body.connectionId || req.body.connectionId.length > 200) throw new AuthError(400, "CheatMeet konnte die ausgewählte Microsoft-Verbindung nicht zuordnen. Lade die Verbindungen in den Einstellungen erneut.");
     await service.disconnect(owner, req.body.connectionId);
     res.json({ disconnected: true });
   }));

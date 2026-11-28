@@ -23,7 +23,7 @@ it("binds data-only consent to the verified Firebase UID and preserves legacy ac
   const bare = await fixture("");
   const blocked = await bare.call("/auth/google/preserve", {});
   expect(blocked.status).toBe(503);
-  expect((await blocked.json()).error).toMatch(/serverseitige Google-Verbindung/);
+  expect((await blocked.json()).error).toContain("Die Google-Anmeldung bleibt verknüpft");
   const f = await fixture();
   const start = await f.call("/auth/google/start", {});
   expect(start.status).toBe(200);

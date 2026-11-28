@@ -322,8 +322,8 @@ it("does not retranscribe an empty or failed live recording, including when anal
   const d = draft();
   d.report.transcriptionOrigin = "live";
   d.report.speech!.liveWarning = "Verbindung fehlgeschlagen";
-  await expect(analyzeDraft(d)).rejects.toThrow("Kein Live-Transkript");
-  await expect(analyzeDraft(d)).rejects.toThrow("Kein Live-Transkript");
+  await expect(analyzeDraft(d)).rejects.toThrow("CheatMeet startet keine neue Transkription");
+  await expect(analyzeDraft(d)).rejects.toThrow("CheatMeet startet keine neue Transkription");
   expect(mocks.fetch).not.toHaveBeenCalled();
   expect(d.audio).toBeDefined();
 });
@@ -373,7 +373,7 @@ it("never falls back to audio when a legacy captured draft lacks structured spee
   delete d.report.speech;
   delete d.report.transcriptionOrigin;
   d.report.captureState = "stopped";
-  await expect(analyzeDraft(d)).rejects.toThrow("Kein Live-Transkript");
+  await expect(analyzeDraft(d)).rejects.toThrow("CheatMeet startet keine neue Transkription");
   expect(mocks.fetch).not.toHaveBeenCalled();
 });
 
@@ -448,6 +448,17 @@ it("keeps the live text and opt-in on an uncertain batch failure, then resumes t
   expect(d.report.transcription).toContain("Keine Zusage.");
   expect(d.report.speech?.speakerReview).toBe("pending");
   expect(d.retranscribe).toBe(false);
+});
+
+it("asks the user to retry reporting after the poll deadline and resumes the existing transcription", async () => {
+  const d = draft();
+  mocks.fetch.mockImplementation(async () => Response.json({ state: "processing" }));
+  const result = expect(prepareTranscript(d)).rejects.toThrow("Versuche später erneut, den Bericht zu erstellen. CheatMeet prüft zuerst die bereits gestartete Transkription.");
+  await Promise.all([vi.advanceTimersByTimeAsync(30 * 60 * 1_000), result]);
+  mocks.fetch.mockResolvedValueOnce(Response.json(final()));
+  await prepareTranscript(d);
+  expect(d.report.transcription).toContain("Keine Zusage.");
+  expect(mocks.fetch.mock.calls.every(([, init]) => !init.method)).toBe(true);
 });
 
 it("only-backing-up a live recording never spends a batch pass despite the opt-in", async () => {

@@ -42,11 +42,11 @@ export function createProcessingTranscription(io:Pick<StorageIO,'audio'>,options
     retranscription:async(owner,id)=>{
       const submission=await store.get(submissionKey(owner,`${id}:final`));
       if(submission&&submission.state!=='retryable')return !submission.providerId
-        ? {state:'uncertain',message:'Der letzte vollständige Transkriptionsauftrag ist unbestätigt. Kein erneutes Senden; die Originalaufnahme und das bisherige Transkript bleiben erhalten.'}
-        : {state:'used',message:'Der einmalige vollständige Transkriptionsdurchlauf wurde bereits verwendet. Es wird kein weiterer kostenpflichtiger Durchlauf gestartet.'};
+        ? {state:'uncertain',message:'CheatMeet konnte nicht bestätigen, ob die gesamte Aufnahme bereits zur Transkription angenommen wurde. Die Aufnahme wird nicht erneut gesendet. Das bisherige Transkript und die Originalaufnahme bleiben erhalten.'}
+        : {state:'used',message:'Für dieses Meeting wurde die einmalige Volltranskription bereits genutzt. CheatMeet startet keine weitere kostenpflichtige Transkription.'};
       return (options.apiKey??process.env.ASSEMBLYAI_API_KEY)
         ? {state:'available',message:'Ein einmaliger kostenpflichtiger Durchlauf der gesamten Aufnahme ist verfügbar.'}
-        : {state:'unavailable',message:'Transkription ist nicht eingerichtet.'};
+        : {state:'unavailable',message:'Die Transkription ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.'};
     },
     batch:async(job,report)=>{
       try{
@@ -60,7 +60,7 @@ export function createProcessingTranscription(io:Pick<StorageIO,'audio'>,options
           const runStore:SubmissionStore={
             get:async key=>{
               const value=await store.get(key) as BoundSubmission|null;
-              if(value&&value.state!=='retryable'&&(value.processingRun!==job.run||value.processingSource!==source))throw new ProcessingError(409,'Der vollständige Transkriptionsdurchlauf ist bereits für einen anderen Auftrag belegt. Es wurde keine neue Transkription gestartet.',true);
+              if(value&&value.state!=='retryable'&&(value.processingRun!==job.run||value.processingSource!==source))throw new ProcessingError(409,'Die einmalige Volltranskription ist bereits für eine andere Verarbeitung dieses Meetings vorgesehen. CheatMeet hat keine neue Transkription gestartet.',true);
               return value;
             },
             reserve:(key,value)=>store.reserve(key,bound(value)),

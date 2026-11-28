@@ -28,7 +28,7 @@ export class ApiError extends Error {
 }
 class ProviderError extends ApiError {
   constructor(public upstreamStatus: number) {
-    super(502, `AssemblyAI hat die Anfrage nicht bestätigt (${upstreamStatus}). Die Aufnahme bleibt erhalten.`);
+    super(502, `Der Transkriptionsdienst hat die Anfrage nicht bestätigt. Die Aufnahme wird dadurch nicht gelöscht. (Technisches Detail: Status ${upstreamStatus})`);
   }
 }
 // These responses explicitly reject a job; timeouts and 5xx remain uncertain.
@@ -53,7 +53,7 @@ export function createBatchTranscriptionService(options: TranscriptionOptions = 
   const fetchImpl = options.fetchImpl || fetch;
   const api = async (path: string, init: RequestInit = {}) => {
     const key = options.apiKey ?? process.env.ASSEMBLYAI_API_KEY;
-    if (!key) throw new ApiError(503, 'AssemblyAI ist noch nicht eingerichtet.');
+    if (!key) throw new ApiError(503, 'Der Transkriptionsdienst ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
     const response = await fetchImpl(`https://api.eu.assemblyai.com/v2${path}`, {
       ...init, headers: {...init.headers, authorization:key}, signal:AbortSignal.timeout(options.timeoutMs ?? 60000),
     });
@@ -64,7 +64,7 @@ export function createBatchTranscriptionService(options: TranscriptionOptions = 
     async poll(owner:string,id:string) {
       const job = await store.get(submissionKey(owner,`${id}:final`));
       if (!job || job.state === 'retryable') return {state:'retryable' as const};
-      if (!job.providerId) throw new ApiError(409,'Der letzte Auftrag ist unbestätigt. Kein erneutes Senden, damit Audio höchstens zweimal transkribiert wird. Die Originalaufnahme bleibt erhalten.');
+      if (!job.providerId) throw new ApiError(409,'Der Transkriptionsdienst hat die letzte Anfrage nicht bestätigt. CheatMeet sendet die Aufnahme nicht erneut, um eine doppelte Transkription zu vermeiden. Die Originalaufnahme bleibt erhalten.');
       let data;
       try { data = await api(`/transcript/${encodeURIComponent(job.providerId)}`); }
       catch (error) {
@@ -77,7 +77,7 @@ export function createBatchTranscriptionService(options: TranscriptionOptions = 
         await settleUsage(recorder, owner, job.usageId, {
           state: 'failed', evidence: 'provider', providerRequestId: job.providerId,
         });
-        throw new ApiError(422,'Der Transkriptionsauftrag ist fehlgeschlagen. Die Originalaufnahme bleibt erhalten; kein automatischer weiterer Durchlauf.');
+        throw new ApiError(422,'Der Dienst konnte aus der Aufnahme kein Transkript erstellen. Die Originalaufnahme bleibt erhalten. CheatMeet startet keine neue Transkription. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
       }
       if (data.status !== 'completed') return {state:'processing' as const};
       await settleUsage(recorder, owner, job.usageId, {
@@ -90,7 +90,7 @@ export function createBatchTranscriptionService(options: TranscriptionOptions = 
         ...(typeof data.audio_duration === 'number' && Number.isFinite(data.audio_duration) && data.audio_duration >= 0
           ? { audioSeconds: data.audio_duration } : {}),
       });
-      if (data.speech_model_used && data.speech_model_used !== 'universal-3-5-pro') throw new ApiError(502,'Der Transkriptionsanbieter hat ein anderes Modell verwendet.');
+      if (data.speech_model_used && data.speech_model_used !== 'universal-3-5-pro') throw new ApiError(502,'CheatMeet kann das vom Transkriptionsdienst gelieferte Transkript nicht übernehmen. (Technisches Detail: Abweichendes Transkriptionsmodell)');
       return {state:'completed' as const,speech:batchTranscript(data,job.languages)};
     },
     async start(owner:string,id:string,languages:string[],input:Readable, context: Pick<UsageStart, 'storage' | 'ownerLabel'> = {}) {
@@ -106,7 +106,7 @@ export function createBatchTranscriptionService(options: TranscriptionOptions = 
         const maxBytes=options.maxFileBytes ?? MAX_FILE_BYTES;
         stream=Readable.from((async function*(){let bytes=0;for await(const chunk of input){bytes+=chunk.length;if(bytes>maxBytes)throw new ApiError(413,'Die Audiodatei ist zu groß.');yield chunk;}if(!bytes)throw new ApiError(400,'Die Audiodatei ist leer.');})());
         const upload=await api('/upload',{method:'POST',headers:{'content-type':'application/octet-stream'},body:stream as any,duplex:'half'} as RequestInit);
-        if(typeof upload.upload_url !== 'string')throw new ApiError(502,'Audio-Upload wurde nicht bestätigt.');
+        if(typeof upload.upload_url !== 'string')throw new ApiError(502,'Der Transkriptionsdienst hat nicht bestätigt, dass er die Audiodatei erhalten hat.');
         // Upload failures are not paid transcription attempts. The ledger row
         // starts only here, using the ID already held by the native reservation.
         if (recorder && job.usageId) await recorder.begin({
@@ -116,7 +116,7 @@ export function createBatchTranscriptionService(options: TranscriptionOptions = 
         }, job.usageId);
         stage='submit';
         const submitted=await api('/transcript',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({audio_url:upload.upload_url,speech_models:['universal-3-5-pro'],...(languages.length===1?{language_code:languages[0]}:{language_detection:true}),speaker_labels:true,punctuate:true,format_text:true,remove_audio_tags:'all'})});
-        if(typeof submitted.id !== 'string')throw new ApiError(502,'Transkriptionsauftrag wurde nicht bestätigt.');
+        if(typeof submitted.id !== 'string')throw new ApiError(502,'Der Dienst hat nicht bestätigt, ob er die Transkription begonnen hat. CheatMeet sendet die Aufnahme nicht erneut.');
         providerId = submitted.id;
         stage='checkpoint';await store.set(key,{...job,state:'submitted',providerId});
         await settleUsage(recorder, owner, job.usageId, {
@@ -156,7 +156,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
     if (!key())
       throw new ApiError(
         503,
-        "AssemblyAI ist noch nicht eingerichtet. Die Aufnahme bleibt erhalten.",
+        "Der Transkriptionsdienst ist auf diesem Server nicht eingerichtet. Die Aufnahme bleibt erhalten. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
       );
     const response = await providerFetch(url, {
       ...init,
@@ -177,7 +177,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
   };
   const reportId = (value: unknown) => {
     if (typeof value !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(value))
-      throw new ApiError(400, "Ungültige Meeting-ID.");
+      throw new ApiError(400, "CheatMeet konnte die Transkription keinem Meeting zuordnen. Öffne das Meeting erneut aus der Übersicht.");
     return value;
   };
   const fail = (res: express.Response, error: unknown, stage = "request") => {
@@ -192,7 +192,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
         error:
           error instanceof ApiError
             ? error.message
-            : "Transkription derzeit nicht verfügbar. Die Aufnahme bleibt erhalten.",
+            : "Die Transkription ist gerade nicht verfügbar. Die Aufnahme bleibt erhalten. Prüfe den Stand der Verarbeitung später erneut.",
       });
   };
   const bursts = new Map<string, { at: number; count: number }>();
@@ -204,7 +204,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
       try {
         uid = await owner(req);
         if (!key())
-          throw new ApiError(503, "AssemblyAI ist noch nicht eingerichtet.");
+          throw new ApiError(503, "Der Transkriptionsdienst ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
         const id = reportId(req.body.reportId);
         const { source, session, languages, storage = 'google' } = req.body;
         if (
@@ -215,7 +215,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
           session > 10000 ||
           !validLanguages(languages)
         )
-          throw new ApiError(400, "Ungültige Streaming-Einstellungen.");
+          throw new ApiError(400, "CheatMeet konnte das Live-Transkript mit den gewählten Audioquellen oder Sprachen nicht starten.");
         const recent = bursts.get(uid);
         if (recent && Date.now() - recent.at < 60000 && recent.count >= 12)
           throw new ApiError(
@@ -252,7 +252,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
           "https://streaming.eu.assemblyai.com/v3/token?expires_in_seconds=60&max_session_duration_seconds=10800",
         );
         if (typeof data.token !== "string")
-          throw new ApiError(502, "Kein Streaming-Token erhalten.");
+          throw new ApiError(502, "Der Transkriptionsdienst hat die Verbindung für das Live-Transkript nicht freigegeben.");
         res.setHeader("Cache-Control", "no-store");
         res.json({ token: data.token, ...(usageId ? { usageId } : {}) });
       } catch (error) {
@@ -304,7 +304,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
         if (!key())
           throw new ApiError(
             503,
-            "AssemblyAI ist noch nicht eingerichtet. Die Aufnahme bleibt erhalten.",
+            "Der Transkriptionsdienst ist auf diesem Server nicht eingerichtet. Die Aufnahme bleibt erhalten. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
           );
         const id = reportId(req.params.id);
         const storageKey = submissionKey(uid, `${id}:final`);
@@ -324,7 +324,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
             !driveAccessToken ||
             driveAccessToken.length > 4096
           )
-            throw new ApiError(400, "Drive-Datei oder Freigabe fehlt.");
+            throw new ApiError(400, "CheatMeet kann die Originalaufnahme in Google Drive nicht öffnen. Prüfe, ob die Datei vorhanden und Google Drive verbunden ist.");
           languages = req.body.languages;
         } else {
           await new Promise<void>((resolve, reject) =>
@@ -333,7 +333,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
                 ? reject(
                     new ApiError(
                       (error as any).code === "LIMIT_FILE_SIZE" ? 413 : 400,
-                      "Audio-Upload fehlgeschlagen. Größere Aufnahmen zuerst in Drive sichern.",
+                      "CheatMeet konnte die Audiodatei nicht empfangen. Sichere größere Aufnahmen zuerst in Google Drive und versuche es dann erneut.",
                     ),
                   )
                 : resolve(),
@@ -342,7 +342,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
           if (!req.file?.size || !isAudioMimeType(req.file.mimetype))
             throw new ApiError(
               415,
-              "Eine unterstützte Audioaufnahme ist erforderlich.",
+              "Wähle eine Audiodatei, z. B. MP3, M4A oder WAV.",
             );
           try {
             languages = JSON.parse(req.body.languages || "null");
@@ -365,7 +365,7 @@ export function createTranscriptionRouter(options: TranscriptionOptions = {}) {
           if (!media.ok || !media.body)
             throw new ApiError(
               502,
-              "Die gesicherte Drive-Aufnahme konnte nicht gelesen werden.",
+              "CheatMeet konnte die gespeicherte Aufnahme nicht aus Google Drive laden. Prüfe die Drive-Verbindung und ob die Datei noch im Meeting-Ordner liegt.",
             );
           input = Readable.fromWeb(media.body as any);
         } else input = createReadStream(req.file!.path);

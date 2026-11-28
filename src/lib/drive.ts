@@ -119,7 +119,9 @@ async function request(
     }
     if (response.status === 409 || response.status === 412) throw archiveConflict();
     throw new Error(
-      `Google Drive: ${response.status === 403 ? "Zugriff verweigert. Bitte Drive freigeben." : `Anfrage fehlgeschlagen (${response.status}). Bitte erneut versuchen.`}`,
+      response.status === 403
+        ? "Google Drive hat den Zugriff verweigert. Prüfe, ob das richtige Konto verbunden ist und Zugriff auf den Ordner hat."
+        : `Google Drive konnte die Anfrage nicht abschließen. Bitte erneut versuchen. (Technisches Detail: Status ${response.status})`,
     );
   }
   return response;
@@ -182,7 +184,7 @@ export async function uploadFileToFolder(
       { method: "PUT", headers: { "Content-Type": mimeType, "If-Match": expectedEtag }, body: file },
       uploadTimeoutMs(file.size),
     )).json();
-    if (data.id !== existingId) throw new Error("Google Drive konnte die aktualisierte Archivdatei nicht bestätigen.");
+    if (data.id !== existingId) throw new Error("Google Drive hat nicht bestätigt, dass die neue Fassung der Berichtsdatei gespeichert wurde. Prüfe die Datei, bevor du erneut speicherst. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
     return data.id;
   }
   const form = new FormData();
@@ -358,6 +360,6 @@ export async function trashDriveFile(id: string, token: string) {
     );
   }
   throw new Error(
-    `Die Datei konnte nicht aus Drive gelöscht werden (${response.status}).`,
+    `Google Drive hat das Löschen der Datei nicht bestätigt. Prüfe den Meeting-Ordner, bevor du es erneut versuchst. (Technisches Detail: Status ${response.status})`,
   );
 }

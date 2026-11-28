@@ -13,7 +13,7 @@ import { boundedFetch } from './budget';
 const sorted=(v:any):any=>Array.isArray(v)?v.map(sorted):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,sorted(x)])):v;
 const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(sorted(v))??'undefined').digest('hex');
 const clean=(v:any)=>JSON.parse(JSON.stringify(v));
-const conflict=()=>new ProcessingError(409,'Der Bericht wurde inzwischen geändert.',true);
+const conflict=()=>new ProcessingError(409,'Der Bericht wurde inzwischen geändert. Öffne die aktuelle Fassung aus der Übersicht, bevor du es erneut versuchst.',true);
 const artifacts=['audioId','markdownId','transcriptId','consentId'] as const;
 const legacy=['rawAudioUrl','driveFolderId','driveReportId','driveMarkdownId','driveTranscriptId','driveConsentId','driveSyncedAt'] as const;
 type SourceJob=Pick<ProcessingJob,'owner'|'googleSub'|'refs'>;
@@ -22,7 +22,7 @@ function homeFor(j:SourceJob):MicrosoftHome {
     const h=microsoftHome((j.refs as ProcessingJob['refs'] & {home?:MicrosoftHome}).home);
     if(!h.folderId||!h.reportId||h.folderId===h.rootId||h.reportId===h.folderId||!j.owner||!/^[a-zA-Z0-9_-]{1,200}$/.test(j.refs.id))throw Error();
     return h;
-  }catch{throw new ProcessingError(400,'Gesicherte OneDrive-Berichtsreferenzen fehlen.');}
+  }catch{throw new ProcessingError(400,'CheatMeet konnte dieses Meeting keiner Berichtsdatei in OneDrive zuordnen. Öffne das Meeting erneut aus der Übersicht. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');}
 }
 function encode(v:any):any {
   if(v===null)return {nullValue:null};
@@ -51,35 +51,35 @@ export function createOneDriveIO(options:{fetchImpl?:typeof fetch;access?:(owner
   const fs=`https://firestore.googleapis.com/v1/projects/${process.env.FIREBASE_PROJECT_ID||config.projectId}/databases/${encodeURIComponent(config.firestoreDatabaseId||'(default)')}/documents`;
   const graph='https://graph.microsoft.com/v1.0';
   function check(res:Response) {
-    if(!res.ok)throw new ProcessingError(res.status,res.status===401?'Bitte Microsoft erneut verbinden.':res.status===404?'Gesicherte OneDrive-Datei nicht gefunden.':[409,412].includes(res.status)?'Der Bericht wurde inzwischen geändert.':'Speicherdienst derzeit nicht verfügbar.',[401,403,409,412].includes(res.status));
+    if(!res.ok)throw new ProcessingError(res.status,res.status===401?'Bitte Microsoft erneut verbinden.':res.status===404?'CheatMeet findet eine benötigte Datei dieses Meetings in OneDrive nicht. Prüfe, ob sie noch im Meeting-Ordner liegt.':[409,412].includes(res.status)?'Der Bericht wurde inzwischen geändert. Öffne die aktuelle Fassung aus der Übersicht, bevor du es erneut versuchst.':'CheatMeet konnte eine Anfrage zum Dateiarchiv oder zur Meeting-Übersicht gerade nicht abschließen.',[401,403,409,412].includes(res.status));
     return res;
   }
   async function call(token:string,path:string,init:RequestInit={}) {
     // No caller-supplied origin or pagination URL can receive the bearer.
-    if(!path.startsWith('/')||path.startsWith('//'))throw new ProcessingError(400,'Ungültiger Microsoft-Pfad.');
+    if(!path.startsWith('/')||path.startsWith('//'))throw new ProcessingError(400,'CheatMeet konnte den Speicherort in OneDrive nicht öffnen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung. (Technisches Detail: Dateipfad)');
     return check(await f(`${graph}${path}`,{...init,headers:{...init.headers,Authorization:`Bearer ${token}`},redirect:'manual',signal:AbortSignal.timeout(10000)}));
   }
   const itemPath=(h:MicrosoftHome,id:string)=>`/drives/${encodeURIComponent(h.driveId)}/items/${encodeURIComponent(id)}`;
   async function context(j:SourceJob) {
     const h=homeFor(j);const token=await access(j.owner,h.connectionId);
     const own=await (await call(token,'/me/drive')).json();
-    if(own.id!==h.driveId)throw new ProcessingError(403,'Der Speicherort gehört nicht zum eigenen OneDrive.',true);
+    if(own.id!==h.driveId)throw new ProcessingError(403,'Der Speicherort passt nicht zum verbundenen Microsoft-Konto. Verbinde das Konto erneut, in dessen OneDrive dieses Meeting gespeichert wurde.',true);
     const root=await metadata(token,h,h.rootId);const folder=await metadata(token,h,h.folderId!,h.rootId);
-    if(!root.folder||!folder.folder)throw new ProcessingError(400,'OneDrive-Meeting-Ordner fehlt.');
+    if(!root.folder||!folder.folder)throw new ProcessingError(400,'Der Speicherort dieses Meetings ist kein OneDrive-Ordner. Prüfe den Speicherort des Meetings.');
     return {h,token};
   }
   async function metadata(token:string,h:MicrosoftHome,id:string,parent?:string) {
     const m=await (await call(token,itemPath(h,id))).json();
-    if(m.id!==id||m.deleted||m.remoteItem||m.parentReference?.driveId!==h.driveId||parent&&m.parentReference?.id!==parent)throw new ProcessingError(403,'Die OneDrive-Datei gehört nicht zum Meeting oder Konto.',true);
-    if(typeof m.eTag!=='string'||!m.eTag)throw new ProcessingError(503,'OneDrive-Revisionsprüfung fehlt.');
+    if(m.id!==id||m.deleted||m.remoteItem||m.parentReference?.driveId!==h.driveId||parent&&m.parentReference?.id!==parent)throw new ProcessingError(403,'Die ausgewählte Datei in OneDrive passt nicht zu diesem Meeting oder Konto. Öffne das Meeting im ursprünglichen Konto aus der Übersicht.',true);
+    if(typeof m.eTag!=='string'||!m.eTag)throw new ProcessingError(503,'CheatMeet konnte die aktuelle Fassung dieser Datei in OneDrive nicht prüfen.');
     return m;
   }
   async function content(token:string,h:MicrosoftHome,id:string,etag:string,timeout=10000) {
     let res=await f(`${graph}${itemPath(h,id)}/content`,{headers:{Authorization:`Bearer ${token}`,'If-Match':etag},redirect:'manual',signal:AbortSignal.timeout(timeout)});
     if([301,302,303,307,308].includes(res.status)) {
       let u:URL;
-      try {u=new URL(res.headers.get('location')||'');}catch{throw new ProcessingError(502,'Ungültiger OneDrive-Download.');}
-      if(u.protocol!=='https:'||u.username||u.password||u.port||u.hash||!['sharepoint.com','1drv.com','storage.live.com'].some(host=>u.hostname===host||u.hostname.endsWith(`.${host}`)))throw new ProcessingError(502,'Unsicherer OneDrive-Download wurde abgelehnt.');
+      try {u=new URL(res.headers.get('location')||'');}catch{throw new ProcessingError(502,'CheatMeet hat von OneDrive keinen gültigen Link zum Laden der Datei erhalten.');}
+      if(u.protocol!=='https:'||u.username||u.password||u.port||u.hash||!['sharepoint.com','1drv.com','storage.live.com'].some(host=>u.hostname===host||u.hostname.endsWith(`.${host}`)))throw new ProcessingError(502,'CheatMeet konnte die Datei nicht über einen sicheren OneDrive-Link laden.');
       // Signed download capability is used once, never persisted, never receives OAuth.
       res=await f(u.href,{redirect:'manual',signal:AbortSignal.timeout(timeout)});
     }
@@ -90,16 +90,16 @@ export function createOneDriveIO(options:{fetchImpl?:typeof fetch;access?:(owner
     const res=await f(url,{headers:{Authorization:`Bearer ${await runtimeToken()}`},redirect:'manual',signal:AbortSignal.timeout(10000)});
     if(res.status===404)return {revision:'',report:null,url};
     check(res);const doc=await res.json();
-    if(typeof doc.updateTime!=='string'||!doc.updateTime)throw new ProcessingError(503,'Index-Revisionsprüfung fehlt.');
+    if(typeof doc.updateTime!=='string'||!doc.updateTime)throw new ProcessingError(503,'CheatMeet konnte die aktuelle Fassung in der Meeting-Übersicht nicht bestätigen.');
     return {revision:doc.updateTime,report:decode({mapValue:{fields:doc.fields}}) as ReportData,url};
   }
   async function parse(raw:any,j:SourceJob,token:string,h:MicrosoftHome) {
     let r:ReportData;
-    try {r=fromArchive(raw,{home:h});}catch{throw new ProcessingError(422,'Die gespeicherten Berichtsdaten sind ungültig.');}
-    if(r.id!==j.refs.id)throw new ProcessingError(400,'Meeting-ID stimmt nicht mit dem Archiv überein.');
+    try {r=fromArchive(raw,{home:h});}catch{throw new ProcessingError(422,'CheatMeet kann die gespeicherte Berichtsdatei in OneDrive nicht lesen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung. (Technisches Detail: Berichtsdatei nicht lesbar)');}
+    if(r.id!==j.refs.id)throw new ProcessingError(400,'Die Berichtsdatei im Archiv passt nicht zu diesem Meeting. Öffne das Meeting erneut aus der Übersicht. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
     let candidate:MicrosoftHome|undefined;
     if(raw.home!==undefined) {
-      try{candidate=microsoftHome(raw.home);}catch{throw new ProcessingError(422,'Ungültiger OneDrive-Speicherort im Archiv.');}
+      try{candidate=microsoftHome(raw.home);}catch{throw new ProcessingError(422,'Der in der Berichtsdatei hinterlegte OneDrive-Speicherort lässt sich nicht lesen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');}
       // The initial upload cannot contain its own newly assigned item ID.
       // Context is independently verified against account, parent folder and raw meeting ID.
       if(['connectionId','driveId','rootId'].some(k=>(candidate as any)[k]!== (h as any)[k])||['folderId','reportId'].some(k=>(candidate as any)[k]!==undefined&&(candidate as any)[k]!== (h as any)[k]))throw conflict();
@@ -109,11 +109,11 @@ export function createOneDriveIO(options:{fetchImpl?:typeof fetch;access?:(owner
     for(const key of artifacts) {
       const id=candidate?.[key]||h[key];
       if(id){
-        if(seen.has(id))throw new ProcessingError(403,'OneDrive-Artefakte dürfen keine anderen Archivdateien überschreiben.',true);
+        if(seen.has(id))throw new ProcessingError(403,'CheatMeet hat das Speichern abgebrochen, damit andere Dateien in OneDrive nicht überschrieben werden. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.',true);
         seen.add(id);
         try {
           const m=await metadata(token,h,id,h.folderId);
-          if(!m.file)throw new ProcessingError(403,'Ungültige OneDrive-Artefaktreferenz.',true);
+          if(!m.file)throw new ProcessingError(403,'CheatMeet konnte eine zum Meeting gehörende Datei in OneDrive nicht eindeutig zuordnen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung. (Technisches Detail: Dateizuordnung)',true);
           trusted[key]=id;
         }catch(e){
           // Consent retention can legitimately remove audio; text recovery remains usable.
@@ -131,13 +131,13 @@ export function createOneDriveIO(options:{fetchImpl?:typeof fetch;access?:(owner
   }
   async function source(j:SourceJob,token:string,h:MicrosoftHome) {
     const root=await metadata(token,h,h.rootId);const folder=await metadata(token,h,h.folderId!,h.rootId);
-    if(!root.folder||!folder.folder)throw new ProcessingError(400,'OneDrive-Meeting-Ordner fehlt.');
+    if(!root.folder||!folder.folder)throw new ProcessingError(400,'Der Speicherort dieses Meetings ist kein OneDrive-Ordner. Prüfe den Speicherort des Meetings.');
     const before=await metadata(token,h,h.reportId!,h.folderId);
-    if(!before.file)throw new ProcessingError(400,'OneDrive-Berichtsdatei fehlt.');
+    if(!before.file)throw new ProcessingError(400,'CheatMeet kann die gespeicherte Berichtsdatei dieses Meetings in OneDrive nicht öffnen. Prüfe, ob sie noch im Meeting-Ordner liegt.');
     const res=await content(token,h,h.reportId!,before.eTag);let raw:any;
-    try {raw=await res.json();}catch(e){if(!(e instanceof SyntaxError))throw e;throw new ProcessingError(422,'Die gespeicherten Berichtsdaten sind ungültig.');}
+    try {raw=await res.json();}catch(e){if(!(e instanceof SyntaxError))throw e;throw new ProcessingError(422,'CheatMeet kann die gespeicherte Berichtsdatei in OneDrive nicht lesen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung. (Technisches Detail: Berichtsdatei nicht lesbar)');}
     const after=await metadata(token,h,h.reportId!,h.folderId);
-    if(before.eTag!==after.eTag||res.headers.get('etag')&&res.headers.get('etag')!==before.eTag)throw new ProcessingError(503,'OneDrive-Revisionsprüfung ist vorübergehend inkonsistent.');
+    if(before.eTag!==after.eTag||res.headers.get('etag')&&res.headers.get('etag')!==before.eTag)throw new ProcessingError(503,'CheatMeet konnte nicht bestätigen, welche Fassung des Berichts in OneDrive gespeichert ist.');
     const report=await parse(raw,j,token,h);const current=await index(j);
     if(current.report) {
       const ih=current.report.home;
@@ -152,17 +152,17 @@ export function createOneDriveIO(options:{fetchImpl?:typeof fetch;access?:(owner
     const res=await f(`${graph}${namedPath(h,name)}`,{headers:{Authorization:`Bearer ${token}`},redirect:'manual',signal:AbortSignal.timeout(10000)});
     if(res.status===404)return null;
     check(res);const m=await res.json();
-    if(typeof m.id!=='string'||!m.id)throw new ProcessingError(502,'OneDrive-Dateireferenz fehlt.');
+    if(typeof m.id!=='string'||!m.id)throw new ProcessingError(502,'CheatMeet konnte eine benötigte Datei in OneDrive nicht zuordnen.');
     return metadata(token,h,m.id,h.folderId);
   }
   async function create(token:string,h:MicrosoftHome,name:string,type:string,text:string) {
     const m=await (await call(token,`${namedPath(h,name)}:/content?@microsoft.graph.conflictBehavior=fail`,{method:'PUT',headers:{'Content-Type':type,'If-None-Match':'*'},body:text})).json();
-    if(typeof m.id!=='string'||!m.id)throw new ProcessingError(502,'OneDrive hat den Upload nicht bestätigt.');
+    if(typeof m.id!=='string'||!m.id)throw new ProcessingError(502,'OneDrive hat das Speichern einer Datei nicht bestätigt.');
     await metadata(token,h,m.id,h.folderId);
     return m.id as string;
   }
   function checkpointName(j:ProcessingJob,name:string) {
-    if(!/^[a-zA-Z0-9_-]{1,200}$/.test(j.run)||!['prepared','analyzed','export-plan','exported'].includes(name))throw new ProcessingError(400,'Ungültiger Checkpoint.');
+    if(!/^[a-zA-Z0-9_-]{1,200}$/.test(j.run)||!['prepared','analyzed','export-plan','exported'].includes(name))throw new ProcessingError(400,'CheatMeet konnte den gespeicherten Fortschritt der Verarbeitung nicht zuordnen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung. (Technisches Detail: Zwischenfassung)');
     return `.cheatmeet-processing-${j.run}-${name}.json`;
   }
   async function read(token:string,h:MicrosoftHome,j:ProcessingJob,name:string) {
@@ -184,7 +184,7 @@ export function createOneDriveIO(options:{fetchImpl?:typeof fetch;access?:(owner
     const m=known?await metadata(token,h,known,h.folderId):await find(token,h,name);
     if(!m)return create(token,h,name,type,text);
     const protectedIds=[h.rootId,h.folderId,h.reportId,...artifacts.map(key=>h[key])].filter(id=>id!==known);
-    if(!m.file||protectedIds.includes(m.id))throw new ProcessingError(403,'Ungültige OneDrive-Artefaktreferenz.',true);
+    if(!m.file||protectedIds.includes(m.id))throw new ProcessingError(403,'CheatMeet konnte eine zum Meeting gehörende Datei in OneDrive nicht eindeutig zuordnen. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung. (Technisches Detail: Dateizuordnung)',true);
     await call(token,`${itemPath(h,m.id)}/content`,{method:'PUT',headers:{'Content-Type':type,'If-Match':m.eTag},body:text});
     return m.id as string;
   }
@@ -228,10 +228,10 @@ export function createOneDriveIO(options:{fetchImpl?:typeof fetch;access?:(owner
     async audio(j,input){
       const {h,token}=await context(j);
       const r=await parse(toArchive(input,input.updatedAt||j.updatedAt),j,token,h);
-      const id=r.home?.audioId;if(!id)throw new ProcessingError(422,'Gesicherte Audioaufnahme fehlt.');
+      const id=r.home?.audioId;if(!id)throw new ProcessingError(422,'CheatMeet konnte keine Originalaufnahme im Dateiarchiv finden. Ohne diese Datei kann es kein neues Transkript erstellen.');
       const m=await metadata(token,h,id,h.folderId);
       const res=await content(token,h,id,m.eTag,60000);
-      if(!res.body)throw new ProcessingError(502,'OneDrive-Audio konnte nicht gelesen werden.');
+      if(!res.body)throw new ProcessingError(502,'CheatMeet konnte die Aufnahme in OneDrive nicht lesen.');
       return Readable.fromWeb(res.body as any);
     },
   };

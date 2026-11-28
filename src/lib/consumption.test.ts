@@ -232,7 +232,7 @@ describe("useConsumption", () => {
     render().reload();
     expect(render().events).toEqual([]);
     h.effects.splice(0).forEach((effect) => effect()); await settle();
-    expect(render()).toMatchObject({ events: [], partial: false, loaded: false, error: "Keine Berechtigung für diese Ansicht.", loading: false });
+    expect(render()).toMatchObject({ events: [], partial: false, loaded: false, error: expect.stringContaining("Dieses Konto hat keinen Zugriff auf die Nutzungsdaten."), loading: false });
   });
 
   it("aborts obsolete work on cleanup and refuses a late response even if fetch ignores AbortSignal", async () => {

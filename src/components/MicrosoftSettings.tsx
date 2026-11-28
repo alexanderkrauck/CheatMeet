@@ -119,7 +119,7 @@ export default function MicrosoftSettings({
     const root = item || (await oneDriveRoot(connection));
     const driveId = root.parentReference?.driveId;
     if (!driveId)
-      throw Error("OneDrive hat keine Laufwerksreferenz geliefert.");
+      throw Error("CheatMeet konnte den Ordner keinem OneDrive-Konto zuordnen. Wähle erneut einen Ordner im verbundenen Konto.");
     const children = await listOneDriveFolders(connection, driveId, root.id);
     setCurrent(root);
     setFolders(children);

@@ -134,7 +134,7 @@ export const getLocal = async (uid: string, id: string, options?: { index: "repo
     ? [await get<LocalReport>(key(options.index === "meetings" ? `${uid}:microsoft` : uid, id), store)]
     : await getMany<LocalReport>([key(uid, id), key(`${uid}:microsoft`, id)], store);
   const matches = values.filter(Boolean);
-  if (matches.length > 1) throw new Error("Diese Meeting-ID ist mehrdeutig. Bitte den gewünschten Bericht über die Übersicht öffnen.");
+  if (matches.length > 1) throw new Error("CheatMeet kann den Bericht nicht eindeutig zuordnen. Öffne das gewünschte Meeting direkt aus der Übersicht.");
   const found = matches[0];
   return found && normalise(found);
 };
@@ -328,7 +328,7 @@ export async function getDraft(
   if (!namespaceOnly) {
     const drafts=await Promise.all([getDraft(`${uid}:microsoft`,id,true),getDraft(uid,id,true)]);
     const matches = drafts.filter((d): d is Draft => !!d);
-    if (id && matches.length > 1) throw new Error("Diese Meeting-ID ist mehrdeutig. Bitte den gewünschten Bericht über die Übersicht öffnen.");
+    if (id && matches.length > 1) throw new Error("CheatMeet kann den Bericht nicht eindeutig zuordnen. Öffne das gewünschte Meeting direkt aus der Übersicht.");
     return matches.sort((a,b)=>(b.report.updatedAt || b.report.date).localeCompare(a.report.updatedAt || a.report.date))[0];
   }
   await migrateDraft(uid);

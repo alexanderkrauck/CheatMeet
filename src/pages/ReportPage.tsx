@@ -82,7 +82,7 @@ import {
   handoffServerProcessing,
   startProcessing,
 } from "../lib/pipeline";
-import { processingAvailable } from "../lib/serverProcessing";
+import { processingAvailable, type ProcessingOptions } from "../lib/serverProcessing";
 import { reportToMarkdown } from "../lib/markdown";
 import TranscriptTimeline from "../components/TranscriptTimeline";
 import MeetingAudioPlayer from "../components/MeetingAudioPlayer";
@@ -144,6 +144,8 @@ export function ReportDetail({
   const [editFields, setEditFields] = useState(false);
   const [loading, setLoading] = useState(!initialReport);
   const [error, setError] = useState("");
+  const [processingError, setProcessingError] = useState("");
+  const serverFeedback = useRef<{ owner: string; source: string } | undefined>(undefined);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [audioBlob, setAudioBlob] = useState<Blob>();
@@ -271,7 +273,7 @@ export function ReportDetail({
           setReport(draft.report);
           setDirty(true);
         } else {
-          setError("Bericht auf diesem Gerät nicht gefunden.");
+          setError("Der Bericht konnte auf diesem Gerät nicht geöffnet werden. Öffne das Meeting erneut aus der Übersicht oder stelle es aus dem Dateiarchiv wieder her.");
         }
       } catch (e) {
         if (active) setError(errorMessage(e));
@@ -355,6 +357,10 @@ export function ReportDetail({
     getLocal(owner, job.reportId, { index: reportIndexCollection(report) })
       .then((stored) => {
         if (!active || uid() !== owner || !stored) return;
+        const source = processingSourceKey(report);
+        if (job.serverOwned && processingSourceKey(stored.report) === source)
+          serverFeedback.current = { owner, source };
+        if (job.stage !== "error") setProcessingError("");
         if (
           liveState.current.edited &&
           (stored.report.updatedAt ?? null) !== editBase.current
@@ -370,7 +376,12 @@ export function ReportDetail({
           clearJob(job.reportId, report);
         }
         if (job.stage === "error") {
-          setError(job.error || "Der Vorgang ist fehlgeschlagen.");
+          // A notice from the start ("läuft weiter") must not stay next to the failure.
+          setNotice("");
+          setProcessingError(
+            job.error ||
+              "Die Verarbeitung ist stehen geblieben. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
+          );
           clearJob(job.reportId, report);
         }
       })
@@ -515,6 +526,31 @@ export function ReportDetail({
     }
   }
 
+  async function handoffReport(owner: string, report: ReportData, options: ProcessingOptions) {
+    const before = serverFeedback.current;
+    const source = processingSourceKey(report);
+    // The same meeting's observed status is more useful than a late/lost start reply.
+    const hasNewFeedback = () => {
+      const feedback = serverFeedback.current;
+      return feedback !== before && feedback?.owner === owner && feedback.source === source;
+    };
+    try {
+      await handoffServerProcessing(owner, report, options);
+      return !hasNewFeedback();
+    } catch (cause) {
+      const status = (cause as { status?: number } | null)?.status;
+      if (uid() !== owner || cause instanceof ReportConflictError || (status && status >= 400 && status < 500)) throw cause;
+      if (!hasNewFeedback()) {
+        const lostReply = cause instanceof TypeError ||
+          (cause instanceof Error && (cause.name === "AbortError" || cause.name === "TimeoutError"));
+        setProcessingError(lostReply
+          ? "CheatMeet hat keine Bestätigung für den Start erhalten. Warte kurz und prüfe, ob der Bericht schon verarbeitet wird, bevor du es erneut versuchst."
+          : errorMessage(cause));
+      }
+      return false;
+    }
+  }
+
   async function retry(refreshSummary = false) {
     if (!view || busy || running || edited) return;
     const report = view;
@@ -525,6 +561,7 @@ export function ReportDetail({
     };
     setBusy("Lade...");
     setError("");
+    setProcessingError("");
     try {
       const t = report.home
         ? (await ensureMicrosoftToken(report.home.connectionId)).accessToken
@@ -555,7 +592,7 @@ export function ReportDetail({
         if (report.home && !report.home.reportId) {
           if (!local)
             throw new Error(
-              "Der OneDrive-Upload ist noch nicht vollständig. Bitte den lokalen Entwurf unter Aufnahme öffnen.",
+              "Das Meeting wurde noch nicht vollständig in OneDrive gespeichert. Öffne auf dem ursprünglichen Gerät unter „Aufnahme“ den Entwurf und setze das Speichern fort.",
             );
           await startProcessing({
             owner,
@@ -571,33 +608,33 @@ export function ReportDetail({
           (!source.transcription.trim() || source.transcriptStale)
         )
           throw Error(
-            "Bitte zuerst das aktuelle Transkript aus dem Archiv laden. Es wird keine neue Transkription gestartet.",
+            "Das aktuelle Transkript fehlt auf diesem Gerät. Wähle zuerst „Transkript aus Archiv laden“. CheatMeet startet keine neue Transkription.",
           );
         if (refreshSummary && !archiveSyncedAt(source)) {
           source = await syncSource(source);
           checkOwner();
         }
-        await handoffServerProcessing(owner, source, {
+        const showStartNotice = await handoffReport(owner, source, {
           analyze: true,
           regenerate: refreshSummary && !!source.summary.trim(),
           ...(refreshSummary ? { retranscribe: false } : {}),
         });
         checkOwner();
-        setNotice(
-          "Vom Server übernommen. Du kannst diesen Tab schließen; der Auftrag läuft weiter.",
+        if (showStartNotice) setNotice(
+          "CheatMeet hat die Verarbeitung übernommen. Sie läuft weiter, auch wenn du diesen Tab schließt.",
         );
         return;
       }
       if (report.home)
         throw new Error(
-          "OneDrive-Verarbeitung ist auf diesem Server nicht verfügbar. Der Entwurf bleibt erhalten.",
+          "Die Verarbeitung für OneDrive ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.",
         );
       if (
         refreshSummary &&
         (!report.transcription.trim() || report.transcriptStale)
       )
         throw Error(
-          "Bitte zuerst das aktuelle Transkript aus dem Archiv laden. Es wird keine neue Transkription gestartet.",
+          "Das aktuelle Transkript fehlt auf diesem Gerät. Wähle zuerst „Transkript aus Archiv laden“. CheatMeet startet keine neue Transkription.",
         );
       const canUseSavedTranscript =
         refreshSummary ||
@@ -675,6 +712,7 @@ export function ReportDetail({
     retranscriptionRequest.current = true;
     setBusy("Volltranskription wird vorbereitet …");
     setError("");
+    setProcessingError("");
     setNotice("");
     try {
       const current = await getLocal(owner, source.id, { index: reportIndexCollection(source) });
@@ -688,8 +726,8 @@ export function ReportDetail({
         throw Error("Die Originalaufnahme ist für dieses Meeting nicht mehr verfügbar.");
       const available = await processingAvailable();
       checkOwner();
-      if (!available) throw Error("Volltranskription ist auf diesem Server nicht eingerichtet. Deine bisherige Fassung bleibt erhalten.");
-      await handoffServerProcessing(owner, current.report, {
+      if (!available) throw Error("Die Volltranskription ist auf diesem Server nicht eingerichtet. Dein bisheriger Bericht bleibt erhalten. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.");
+      await handoffReport(owner, current.report, {
         analyze: true,
         retranscribe: true,
         regenerate: true,
@@ -755,7 +793,7 @@ export function ReportDetail({
         blob = await downloadDriveFile(view.rawAudioUrl, token);
       }
       if (!current()) return;
-      if (!blob) throw Error("Die Originalaufnahme ist hier nicht verfügbar.");
+      if (!blob) throw Error("Für die Wiedergabe ist hier keine Originalaufnahme verfügbar. Prüfe den Meeting-Ordner oder das Gerät, auf dem du aufgenommen hast.");
       blob = await withWebmDuration(blob, view.durationMs || 0);
       if (current()) setAudioBlob(blob);
     } catch (e) {
@@ -778,7 +816,7 @@ export function ReportDetail({
       setReport(stored?.report || restored);
       setDirty(stored?.dirty || false);
       setNotice(
-        "Vorhandenes Transkript aus dem angehefteten Archiv geladen. Keine neue Transkription gestartet.",
+        "Das vorhandene Transkript wurde aus dem Dateiarchiv geladen. CheatMeet hat keine neue Transkription gestartet.",
       );
     } catch (e) {
       setError(errorMessage(e));
@@ -851,7 +889,7 @@ export function ReportDetail({
       if (outcome === "mail") setNotice("E-Mail-Entwurf geöffnet.");
       if (outcome === "failed")
         setError(
-          "Teilen hat nicht geklappt. „Markdown laden“ speichert den Bericht als Datei.",
+          "CheatMeet konnte den Bericht nicht teilen. Wähle „Markdown laden“, um ihn als Datei zu speichern.",
         );
     } catch (cause) {
       setError(errorMessage(cause));
@@ -1062,6 +1100,7 @@ export function ReportDetail({
         </header>
 
         {error && <Notice>{error}</Notice>}
+        {!running && processingError && <Notice>{processingError}</Notice>}
         {notice && <Notice kind="info">{notice}</Notice>}
         {hasEdits && (
           <p className="muted no-print" role="status">
@@ -1110,12 +1149,12 @@ export function ReportDetail({
                 <h2>
                   {view.summaryNeedsRefresh
                     ? "Zusammenfassung nicht mehr aktuell"
-                    : "Analyse erneut starten"}
+                    : "Bericht noch nicht fertig"}
                 </h2>
                 <p className="muted">
                   {view.summaryNeedsRefresh
                     ? "Sprecher oder Text wurden korrigiert. Aktualisiert nur die Zusammenfassung aus dem gespeicherten Text, ohne neue Audiotranskription."
-                    : view.error || "Starte die KI-Analyse."}
+                    : !error && !processingError && (view.error || "Wähle „Bericht erstellen“, um die Verarbeitung zu starten.")}
                 </p>
               </div>
               <button

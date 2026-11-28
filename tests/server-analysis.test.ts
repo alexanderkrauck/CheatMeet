@@ -142,7 +142,8 @@ describe("analysis endpoints", () => {
       const response = await post("analyze", analyzeBody({ transcription: "Wir starten mit dem Roadmap-Update." }));
       expect(response.status).toBe(503);
       const shown = (await response.json()).error;
-      expect(shown).toMatch(/Kontingent/);
+      expect(shown).toContain("Das Guthaben von CheatMeet beim KI-Dienst ist aufgebraucht");
+      expect(shown).toContain("Screenshot dieser Meldung");
       expect(shown).not.toMatch(/prepayment|402/);
       // The summary has its own retry list; waiting a moment does not bring credit back.
       expect(client.models.generateContent).toHaveBeenCalledOnce();
@@ -382,7 +383,7 @@ describe("analysis endpoints", () => {
       expect(prompt).toMatch(/rate nicht, was gesagt wurde/);
     });
 
-    it("says the quota is used up, not that processing failed, while the provider wants payment", async () => {
+    it("explains that CheatMeet ran out of AI credit, not that the user owes anything", async () => {
       // Google's answer while the prepaid credit of the key's billing account is used up.
       const unpaid = () =>
         Object.assign(
@@ -393,7 +394,8 @@ describe("analysis endpoints", () => {
       const answer = await ask({ question: "Was heißt EBITDA?", transcript: "" });
       expect(answer.status).toBe(503);
       const shown = (await answer.json()).error;
-      expect(shown).toMatch(/Kontingent/);
+      expect(shown).toContain("Das Guthaben von CheatMeet beim KI-Dienst ist aufgebraucht");
+      expect(shown).toContain("Screenshot dieser Meldung");
       expect(shown).not.toMatch(/prepayment|402/);
       client.models.generateContent.mockRejectedValueOnce(unpaid());
       const notes = await insights({ transcript: "[0:10] (Mikrofon · Alex) Wir starten im Januar." });
@@ -643,7 +645,7 @@ describe("analysis endpoints", () => {
       );
       const response = await post("transcribe-segment", segmentBody());
       expect(response.status).toBe(503);
-      expect((await response.json()).error).toMatch(/überlastet|Kontingent/);
+      expect((await response.json()).error).toContain("Der KI-Dienst begrenzt gerade Anfragen");
     });
 
     it("gives up after the retry budget instead of retrying forever", async () => {
@@ -680,7 +682,7 @@ describe("analysis endpoints", () => {
       );
       const response = await post("transcribe-segment", segmentBody());
       expect(response.status).toBe(503);
-      expect((await response.json()).error).toMatch(/überlastet|Kontingent/);
+      expect((await response.json()).error).toContain("Der KI-Dienst begrenzt gerade Anfragen");
     });
 
     it("gives up after the retry budget instead of retrying forever", async () => {

@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
 vi.mock("./microsoft", () => ({
   microsoftApi: m.api,
   microsoftRequest: m.request,
+  microsoftRetryAfter: () => undefined,
   microsoftOwner: () => ({
     owner: m.user.uid,
     check: () => {
@@ -104,6 +105,20 @@ it("resumes sequential chunks from server-owned ranges, never sends bearer to up
   );
   expect(new Headers(init.headers).has("Authorization")).toBe(false);
 });
+it("reports an unconfirmed text-file upload without promising a local recording draft", async () => {
+  m.request.mockReset().mockResolvedValueOnce(Response.json({ value: [] }));
+  m.api.mockReset().mockImplementation(async (path: string) =>
+    path === "uploads"
+      ? { handle: "opaque" }
+      : { uploadUrl: "https://storage.example/upload", nextExpectedRanges: ["0-"], expirationDateTime: "2099-01-01" },
+  );
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
+  await expect(writeOneDriveText(home, "zusammenfassung.md", "hello")).rejects.toMatchObject({
+    status: 503,
+    message: "OneDrive hat das Speichern der Datei nicht bestätigt. Bitte versuche erneut zu speichern. (Technisches Detail: Status 503)",
+  });
+});
+
 it("recovers a finalized upload after a lost last PUT response without creating another session", async () => {
   m.api.mockClear();
   m.api.mockImplementation(async (path: string) => {

@@ -278,7 +278,7 @@ describe("get_meeting and get_transcript", () => {
     driveMode = "revoked";
     const revoked = await call(client, "get_transcript", { meeting_id: "a1" });
     expect(revoked.isError).toBe(true);
-    expect(revoked.text).toMatch(/Google-Drive-Zugriff.*entzogen/);
+    expect(revoked.text).toMatch(/keinen Zugriff mehr auf Google Drive.*Verbinde Google Drive in CheatMeet erneut/);
     driveMode = "down";
     const down = await call(client, "get_transcript", { meeting_id: "a2" });
     expect(down.isError).toBe(true);

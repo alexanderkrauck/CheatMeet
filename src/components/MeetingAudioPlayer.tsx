@@ -119,7 +119,7 @@ export default function MeetingAudioPlayer({
         )
           return;
         setError(
-          "Wiedergabe konnte nicht gestartet werden. Bitte erneut auf Play drücken.",
+          "Wiedergabe konnte nicht gestartet werden. Drücke die Wiedergabetaste, um es erneut zu versuchen.",
         );
         reportPlayback(false);
       };
@@ -189,7 +189,7 @@ export default function MeetingAudioPlayer({
       )
         return;
       setError(
-        "Wiedergabe konnte nicht gestartet werden. Bitte erneut auf Play drücken.",
+        "Wiedergabe konnte nicht gestartet werden. Drücke die Wiedergabetaste, um es erneut zu versuchen.",
       );
       reportPlayback(false);
     }
@@ -207,7 +207,7 @@ export default function MeetingAudioPlayer({
             : blob
               ? duration
                 ? "Bereit zum Abspielen"
-                : "Dauer nicht verfügbar. Abspielen ist möglich, Springen nicht."
+                : "Die Länge der Aufnahme ist nicht bekannt. Du kannst sie abspielen, aber nicht zu einer bestimmten Stelle springen."
               : "Die Aufnahme wird erst beim Abspielen geladen.");
   return (
     <section

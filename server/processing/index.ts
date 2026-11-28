@@ -56,7 +56,7 @@ export class ProcessingError extends Error {
 }
 export const jobKey=(owner:string,id:string)=>createHash('sha256').update(`${owner}\0${id}`).digest('hex');
 export const publicJob=(j:ProcessingJob):ProcessingJobView=>({reportId:j.reportId,storage:processingStorage(j.refs),state:j.state,message:j.message,attempts:j.attempts,updatedAt:j.updatedAt,...(j.error?{error:j.error}:{}),...(j.warning?{warning:j.warning}:{})});
-const messages:Record<ProcessingJobView['state'],string>={queued:'Verarbeitung ist gesichert.',transcribing:'Transkript wird vorbereitet …',analyzing:'Bericht wird erstellt …',exporting:'Bericht wird im Meeting-Archiv gesichert …',review:'Sprecher prüfen oder Prüfung überspringen.',done:'Fertig.',blocked:'Bitte den verbundenen Speicherdienst oder den Auftrag prüfen.',error:'Verarbeitung fehlgeschlagen.'};
+const messages:Record<ProcessingJobView['state'],string>={queued:'Verarbeitung ist gesichert.',transcribing:'Transkript wird vorbereitet …',analyzing:'Bericht wird erstellt …',exporting:'Bericht wird im Meeting-Archiv gesichert …',review:'Sprecher prüfen oder Prüfung überspringen.',done:'Fertig.',blocked:'Die Verarbeitung ist unterbrochen.',error:'Die Verarbeitung wurde nicht abgeschlossen.'};
 const validId=(id:unknown):id is string=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,200}$/.test(id);
 /** A provider that refuses work (402/429/503: prepaid credit used up, quota,
  * spend cap, overload) has done none, so retrying is free and has its own clock
@@ -69,6 +69,14 @@ const WAITING_PARK_MS=30*60000,WAITING_RETRY_SECONDS=3600,WAITING_LIMIT_MS=35*86
 const waiting=(j:ProcessingJob)=>j.state==='error'&&j.waitingSince!==undefined;
 const owned=(j:ProcessingJob)=>processingActive(j)||waiting(j);
 const resumed:Record<ProcessingJob['step'],ProcessingJobView['state']>={prepare:'transcribing',analyze:'analyzing',export:'exporting',publish:'exporting'};
+/** The step as the operator reads it in the technical detail of an error text. */
+const stepNames:Record<ProcessingJob['step'],string>={prepare:'Transkript',analyze:'Zusammenfassung',export:'Speichern im Archiv',publish:'Abschluss'};
+const retryProgress:Record<ProcessingJob['step'],string>={
+  prepare:'Das Transkript konnte noch nicht vorbereitet werden.',
+  analyze:'Die Zusammenfassung ist noch nicht fertig.',
+  export:'Der Bericht konnte noch nicht vollständig gespeichert werden.',
+  publish:'Der Bericht konnte noch nicht fertiggestellt werden.',
+};
 /** Operator log only: the provider's own reason for a refusal, never the public job. */
 function refusalReason(e:unknown){
   try{
@@ -89,37 +97,37 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
     if(!token)throw new ProcessingError(401,'Bitte erneut anmelden.');
     try{return await o.identify(token);}catch{throw new ProcessingError(401,'Bitte erneut anmelden.');}
   };
-  const fail=(res:express.Response,e:unknown)=>res.status(e instanceof ProcessingError?e.status:503).json({error:e instanceof ProcessingError?e.message:'Verarbeitung derzeit nicht verfügbar. Bitte später erneut versuchen.'});
+  const fail=(res:express.Response,e:unknown)=>res.status(e instanceof ProcessingError?e.status:503).json({error:e instanceof ProcessingError?e.message:'CheatMeet konnte die Verarbeitung gerade nicht aufrufen. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.'});
   const references=(req:express.Request):ProcessingJob['refs']=>{
     const r=req.body?.report;
     let home:MicrosoftHome|undefined;
     if(r?.home!==undefined){
-      try{home=microsoftHome(r.home);}catch{throw new ProcessingError(400,'Ungültiger OneDrive-Speicherort.');}
-      if(!providerAware(req)||!home.folderId||!home.reportId||r.driveFolderId||r.driveReportId||r.rawAudioUrl)throw new ProcessingError(400,'Eindeutige OneDrive-Berichtsreferenzen fehlen.');
+      try{home=microsoftHome(r.home);}catch{throw new ProcessingError(400,'CheatMeet konnte den OneDrive-Speicherort dieses Meetings nicht lesen. Öffne das Meeting erneut aus der Übersicht. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');}
+      if(!providerAware(req)||!home.folderId||!home.reportId||r.driveFolderId||r.driveReportId||r.rawAudioUrl)throw new ProcessingError(400,'CheatMeet konnte die zu diesem Meeting gehörende Berichtsdatei in OneDrive nicht eindeutig zuordnen. Öffne das Meeting erneut aus der Übersicht. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
     }
-    if(!r||!validId(req.params.id)||r.id!==req.params.id||!home&&(!validId(r.driveFolderId)||!validId(r.driveReportId)))throw new ProcessingError(400,'Gesicherte Berichtsreferenzen fehlen.');
+    if(!r||!validId(req.params.id)||r.id!==req.params.id||!home&&(!validId(r.driveFolderId)||!validId(r.driveReportId)))throw new ProcessingError(400,'CheatMeet konnte die Verarbeitung mit den vorliegenden Daten nicht starten. Öffne das Meeting erneut aus der Übersicht. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
     return {id:r.id,driveFolderId:home?.folderId||r.driveFolderId,driveReportId:home?.reportId||r.driveReportId,...(home?{home}:{})};
   };
   const assertJobSource=(current:ProcessingJob|null,owner:string,refs:ProcessingJob['refs'])=>{
-    if(current&&(current.owner!==owner||processingSourceKey(current.refs)!==processingSourceKey(refs)))throw new ProcessingError(409,'Der Auftrag gehört zu einem anderen Meeting-Speicherort.',true);
+    if(current&&(current.owner!==owner||processingSourceKey(current.refs)!==processingSourceKey(refs)))throw new ProcessingError(409,'Der Verarbeitungsstand passt nicht zum Speicherort dieses Meetings. Öffne das Meeting erneut aus der Übersicht.',true);
   };
   const fullPassEligibility=async(owner:string,report:ReportData):Promise<RetranscriptionEligibility>=>{
-    if(!o.enabled()||!o.batch||!o.retranscription)return {state:'unavailable',message:'Transkription ist nicht eingerichtet.'};
-    if(report.audioDeletedAt||!archiveAudioId(report))return {state:'missing-audio',message:'Gesicherte Audioaufnahme fehlt. Das bisherige Transkript bleibt erhalten.'};
+    if(!o.enabled()||!o.batch||!o.retranscription)return {state:'unavailable',message:'Die Transkription ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.'};
+    if(report.audioDeletedAt||!archiveAudioId(report))return {state:'missing-audio',message:'Die Originalaufnahme ist im Dateiarchiv nicht verfügbar. Ohne sie kann CheatMeet kein neues Transkript erstellen. Das bisherige Transkript bleibt erhalten.'};
     return o.retranscription(owner,report.id);
   };
   const assertSelected=(req:express.Request,j:ProcessingJob)=>{
-    if(j.refs.home&&!providerAware(req))throw new ProcessingError(404,'Auftrag nicht gefunden.');
+    if(j.refs.home&&!providerAware(req))throw new ProcessingError(404,'Der Verarbeitungsstand dieses Meetings konnte nicht geladen werden. Öffne das Meeting erneut aus der Übersicht.');
     const source=req.query.source ?? req.body?.source;
     if(source!==undefined){
-      if(typeof source!=='string'||source.length>8192)throw new ProcessingError(400,'Ungültige Berichtsreferenzen.');
-      if(source!==processingSourceKey(j.refs))throw new ProcessingError(409,'Der Auftrag gehört zu einem anderen Meeting-Speicherort.',true);
+      if(typeof source!=='string'||source.length>8192)throw new ProcessingError(400,'CheatMeet konnte den Bericht für diese Verarbeitung nicht zuordnen. Öffne das Meeting erneut aus der Übersicht.');
+      if(source!==processingSourceKey(j.refs))throw new ProcessingError(409,'Der Verarbeitungsstand passt nicht zum Speicherort dieses Meetings. Öffne das Meeting erneut aus der Übersicht.',true);
     }else{
       // Unqualified legacy operations have Google authority only. Discovery
       // explicitly selects the public storage discriminator, never a default.
       const storage=req.query.storage ?? req.body?.storage ?? 'google';
-      if(storage!=='google'&&storage!=='microsoft')throw new ProcessingError(400,'Ungültiger Meeting-Speicherort.');
-      if(storage!==processingStorage(j.refs))throw new ProcessingError(404,'Auftrag nicht gefunden.');
+      if(storage!=='google'&&storage!=='microsoft')throw new ProcessingError(400,'CheatMeet konnte den Speicherort dieses Meetings nicht zuordnen. Öffne das Meeting erneut aus der Übersicht.');
+      if(storage!==processingStorage(j.refs))throw new ProcessingError(404,'Der Verarbeitungsstand dieses Meetings konnte nicht geladen werden. Öffne das Meeting erneut aus der Übersicht.');
     }
   };
   // Per-instance, nonauthoritative list snapshots only. Never cache identity,
@@ -157,8 +165,8 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
       if(!j||j.run!==task.run||!owned(j)){res.json({ok:true});return;}
       if(j.seq!==task.seq){await send(j);res.json({ok:true});return;}
       const lease=randomUUID();
-      // A waiting job is processing again for the length of this attempt.
-      j=await o.store.mutate(task.key,c=>c&&c.run===task.run&&c.seq===task.seq&&owned(c)&&(!c.leaseUntil||c.leaseUntil<=now())?{...c,...(waiting(c)?{state:resumed[c.step],message:messages[resumed[c.step]]}:{}),lease,leaseUntil:now()+240000,attempts:c.attempts+1,updatedAt:stamp()}:undefined,meta);
+      // A parked job resumes on claim; an active retry also stops showing its wait text.
+      j=await o.store.mutate(task.key,c=>c&&c.run===task.run&&c.seq===task.seq&&owned(c)&&(!c.leaseUntil||c.leaseUntil<=now())?{...c,...(waiting(c)?{state:resumed[c.step],message:messages[resumed[c.step]]}:c.error?{message:messages[c.state]}:{}),lease,leaseUntil:now()+240000,attempts:c.attempts+1,updatedAt:stamp()}:undefined,meta);
       if(!j||j.lease!==lease){throw new ProcessingError(503,'Auftrag wird bereits verarbeitet.');}
       lists.delete(j.owner);
       const claimed=j;
@@ -178,10 +186,10 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
             report=source.report;
             if(!report.transcription.trim()&&report.speech?.turns.length)report={...report,transcription:renderTranscript(report.speech)};
             if(j.analyze&&(report.transcriptionOrigin==='import'&&!report.transcription.trim()&&report.speech?.phase!=='final'||j.retranscribe)){
-              if(!o.batch)throw new ProcessingError(503,'Transkription ist nicht eingerichtet.',true);
+              if(!o.batch)throw new ProcessingError(503,'Die Transkription ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.',true);
               const speech=await o.batch(j,report);
               if(!speech){
-                if(j.polls>=360)throw new ProcessingError(422,'Transkription dauert zu lange. Der bestehende Auftrag bleibt erhalten.',true);
+                if(j.polls>=360)throw new ProcessingError(422,'Die Transkription hat zu lange gedauert. CheatMeet hat das Warten beendet, ohne eine neue Transkription zu starten. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.',true);
                 patch={state:'transcribing',polls:j.polls+1};delay=30;
               }else{
                 const previousText=report.transcription;
@@ -191,7 +199,7 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
               }
             }
             if(!delay){
-              if(j.analyze&&!report.transcription.trim())throw new ProcessingError(422,'Kein gespeichertes Transkript vorhanden. Es wurde keine weitere Transkription gestartet.');
+              if(j.analyze&&!report.transcription.trim())throw new ProcessingError(422,'Ohne gespeichertes Transkript kann CheatMeet keine Zusammenfassung erstellen. CheatMeet startet deshalb nicht automatisch eine weitere Transkription.');
               await o.io.checkpoint(j,'prepared',report);
             }
           }
@@ -200,9 +208,9 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
           let result=await o.io.readCheckpoint(j,'analyzed');
           if(!result){
             const report=await o.io.readCheckpoint(j,'prepared');
-            if(!report)throw new ProcessingError(422,'Gesichertes Transkript fehlt.');
+            if(!report)throw new ProcessingError(422,'CheatMeet findet das für die Zusammenfassung vorbereitete Transkript nicht. Bitte versuche, den Bericht erneut zu erstellen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
             const source=await o.io.load(j);
-            if(source.revision!==j.revision||source.indexRevision!==j.indexRevision)throw new ProcessingError(409,'Der Bericht wurde inzwischen geändert.',true);
+            if(source.revision!==j.revision||source.indexRevision!==j.indexRevision)throw new ProcessingError(409,'Der Bericht wurde inzwischen geändert. Öffne die aktuelle Fassung aus der Übersicht, bevor du es erneut versuchst.',true);
             asking=true;
             const analysis=await o.analyze(report.transcription,j.preferences,j);
             asking=false;spent=true;
@@ -214,14 +222,14 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
           let result=await o.io.readCheckpoint(j,'exported');
           if(!result){
             const report=await o.io.readCheckpoint(j,'analyzed')||await o.io.readCheckpoint(j,'prepared');
-            if(!report)throw new ProcessingError(422,'Gesicherter Bericht fehlt.');
+            if(!report)throw new ProcessingError(422,'CheatMeet findet die vorbereitete Fassung nicht. Das Speichern des Berichts konnte nicht abgeschlossen werden. Bitte versuche es erneut. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
             result=await o.io.export(j,report);
             await o.io.checkpoint(j,'exported',result);
           }
           patch={step:'publish',state:'exporting',...(result.calendarError?{warning:result.calendarError}:{})};
         }else{
           const report=await o.io.readCheckpoint(j,'exported');
-          if(!report)throw new ProcessingError(422,'Export fehlt.');
+          if(!report)throw new ProcessingError(422,'CheatMeet konnte den Bericht für den letzten Speicherschritt nicht aus dem Dateiarchiv laden. Bitte öffne das Meeting erneut aus der Übersicht. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
           await o.io.publish(j,report);
           patch={state:'done'};
         }
@@ -243,15 +251,26 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
         const stopped=permanent||expired||failures>=8;
         const parked=refused&&!stopped&&waited>=WAITING_PARK_MS;
         console.warn(JSON.stringify({event:'processing_failure',reportId:j.reportId,step:j.step,status:status||null,name:e instanceof Error?e.name:'unknown',attempt:failures,attempts:j.attempts,...(refused?{reason:refusalReason(e),waitedSeconds:Math.round(waited/1000),waiting:parked}:{})}));
-        const service=asking?'Der KI-Dienst':'Ein angebundener Dienst';
-        const cause=e instanceof ProcessingError?e.message:`${service} nimmt derzeit keine Aufträge an (Kontingent erschöpft oder überlastet).`;
-        const message=parked?`${cause} Der Server versucht es stündlich automatisch weiter; die gesicherten Schritte bleiben erhalten.`
-          : expired?`${cause} Nach 35 Tagen ohne Erfolg wurde das automatische Wiederholen beendet; die gesicherten Schritte bleiben erhalten.`
-          : e instanceof ProcessingError?e.message
-          : permanent?`${service} hat den Auftrag abgelehnt (Status ${status}). Bitte die Konfiguration prüfen.`
-          :'Vorübergehender Dienstfehler. Die gesicherten Schritte bleiben erhalten.';
+        const service=asking?'Der KI-Dienst':'Ein Dienst für die Verarbeitung';
+        const creditEmpty=asking&&status===402;
+        const cause=e instanceof ProcessingError?e.message
+          : creditEmpty?'Das Guthaben von CheatMeet beim KI-Dienst ist aufgebraucht.'
+          : status===429?`${service} begrenzt gerade Anfragen.`
+          : `${service} ist gerade nicht verfügbar.`;
+        const kept='Was bisher gespeichert wurde, bleibt erhalten.';
+        const tell='dem Betreiber von CheatMeet einen Screenshot dieser Meldung.';
+        const retry=`Du kannst es später erneut versuchen. Bleibt das Problem bestehen, schick bitte ${tell}`;
+        const detail=`(Technisches Detail: Schritt ${stepNames[j.step]}${status?`, Status ${status}`:''})`;
+        const gaveUp=`Die Verarbeitung wurde nach mehreren Versuchen beendet. ${kept} ${retry} ${detail}`;
+        const message=parked?`${cause} CheatMeet versucht es stündlich automatisch weiter. ${kept} ${creditEmpty?'Bitte schick':'Bleibt das Problem bestehen, schick bitte'} ${tell} ${detail}`
+          : expired?`${cause} Nach 35 Tagen ohne Erfolg hat CheatMeet die automatischen Versuche beendet. ${kept} ${retry} ${detail}`
+          : e instanceof ProcessingError?(stopped&&!permanent?`${e.message} ${gaveUp}`:e.message)
+          : permanent?`${service} hat die Anfrage abgelehnt. ${kept} Bitte schick ${tell} ${detail}`
+          : stopped?gaveUp
+          : refused?`${cause} CheatMeet versucht es automatisch erneut. ${kept}`
+          :`Ein Schritt hat nicht geklappt. Der Server versucht es automatisch erneut. ${kept}`;
         patch={failures,error:message,state:blocked?'blocked':stopped||parked?'error':j.state,waitingSince:stopped?undefined:since,
-          ...(parked?{message:'Wartet auf den Dienst; der Server versucht es automatisch weiter.'}:refused&&!stopped?{message:'Dienst ausgelastet oder Kontingent erschöpft. Neuer Versuch folgt automatisch …'}:{})};
+          ...(parked?{message:'CheatMeet versucht es stündlich automatisch weiter.'}:!stopped?{message:`${refused?cause:retryProgress[j.step]} Neuer Versuch folgt automatisch …`}:{})};
         delay=parked?WAITING_RETRY_SECONDS:refused?Math.min(900,Math.max(20,Math.round(waited/1000))):Math.min(900,10*2**failures);
       }
       const next=await o.store.mutate(task.key,c=>c&&c.run===claimed.run&&c.lease===lease?{...c,...patch,seq:c.seq+1,lease:undefined,leaseUntil:undefined,message:patch.message??messages[patch.state||c.state],updatedAt:stamp()}:undefined,meta);
@@ -264,10 +283,10 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
   // reservations are independent and deliberately not deleted by this API.
   router.post('/processing/:id/forget', express.json({limit:'12kb'}), async(req,res)=>{try{
     const a=await auth(req);
-    if(!validId(req.params.id))throw new ProcessingError(400,'Ungültige Meeting-ID.');
+    if(!validId(req.params.id))throw new ProcessingError(400,'CheatMeet konnte dieses Meeting nicht zuordnen. Öffne es erneut aus der Übersicht.');
     await o.store.mutate(jobKey(a.uid,String(req.params.id)), current=>{
       if(!current)return null;
-      if(current.owner!==a.uid||current.refs.home&&!providerAware(req))throw new ProcessingError(404,'Auftrag nicht gefunden.');
+      if(current.owner!==a.uid||current.refs.home&&!providerAware(req))throw new ProcessingError(404,'Der Verarbeitungsstand dieses Meetings konnte nicht geladen werden. Öffne das Meeting erneut aus der Übersicht.');
       assertSelected(req,current);
       if(processingActive(current)||current.leaseUntil&&current.leaseUntil>now())throw new ProcessingError(409,'Dieses Meeting wird noch verarbeitet. Bitte vor dem Löschen das Ende der Verarbeitung abwarten.');
       return null;
@@ -277,14 +296,14 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
   }catch(e){fail(res,e);}});
   router.get('/processing/:id',async(req,res)=>{try{
     const a=await auth(req);const j=await o.store.get(jobKey(a.uid,String(req.params.id)));
-    if(!j||j.owner!==a.uid||j.refs.home&&!providerAware(req))throw new ProcessingError(404,'Auftrag nicht gefunden.');
+    if(!j||j.owner!==a.uid||j.refs.home&&!providerAware(req))throw new ProcessingError(404,'Der Verarbeitungsstand dieses Meetings konnte nicht geladen werden. Öffne das Meeting erneut aus der Übersicht.');
     assertSelected(req,j);
     const report=['done','review'].includes(j.state)?await o.io.readCheckpoint(j,'exported'):null;
     // A forget can commit while the archive read is in flight. Never return
     // recovery content whose authority has disappeared in the meantime.
     if(report){
       const current=await o.store.get(j.key);
-      if(!current||current.owner!==a.uid||current.run!==j.run)throw new ProcessingError(404,'Auftrag nicht gefunden.');
+      if(!current||current.owner!==a.uid||current.run!==j.run)throw new ProcessingError(404,'Der Verarbeitungsstand dieses Meetings konnte nicht geladen werden. Öffne das Meeting erneut aus der Übersicht.');
       assertSelected(req,current);
     }
     res.setHeader('Cache-Control','no-store');res.json({job:publicJob(j),...(report?{report}:{})});
@@ -304,9 +323,9 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
   }catch(e){fail(res,e);}});
   router.post('/processing/:id',express.json({limit:'12mb'}),async(req,res)=>{try{
     const a=await auth(req);
-    if(!o.enabled())throw new ProcessingError(503,'Serververarbeitung ist nicht eingerichtet.');
+    if(!o.enabled())throw new ProcessingError(503,'Die Verarbeitung im Hintergrund ist auf diesem Server nicht eingerichtet. Das kannst du nicht selbst beheben. Bitte schick dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
     const b=req.body;const refs=references(req);
-    if(typeof b.analyze!=='boolean'||['retranscribe','calendarSync','regenerate'].some(k=>b[k]!==undefined&&typeof b[k]!=='boolean')||b.preferences!==undefined&&(typeof b.preferences!=='string'||b.preferences.length>20000))throw new ProcessingError(400,'Gesicherte Berichtsreferenzen fehlen.');
+    if(typeof b.analyze!=='boolean'||['retranscribe','calendarSync','regenerate'].some(k=>b[k]!==undefined&&typeof b[k]!=='boolean')||b.preferences!==undefined&&(typeof b.preferences!=='string'||b.preferences.length>20000))throw new ProcessingError(400,'CheatMeet konnte die Verarbeitung mit den vorliegenden Daten nicht starten. Öffne das Meeting erneut aus der Übersicht. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
     const r=b.report;
     const key=jobKey(a.uid,r.id);const existing=await o.store.get(key);
     const assertSource=(current:ProcessingJob|null)=>assertJobSource(current,a.uid,refs);
@@ -325,7 +344,7 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
     const reuse=async(requireIntent=false)=>{
       const current=await o.store.mutate(key,c=>{
         assertSource(c);
-        if(!c||c.run!==existing?.run)throw new ProcessingError(409,'Der Auftrag wurde inzwischen geändert. Bitte erneut versuchen.',true);
+        if(!c||c.run!==existing?.run)throw new ProcessingError(409,'Die Verarbeitung wurde inzwischen an anderer Stelle geändert. Öffne das Meeting erneut aus der Übersicht.',true);
         if(requireIntent||processingActive(c))assertIntent(c);
         return undefined;
       },meta);
@@ -357,11 +376,11 @@ export function createProcessingRouter(options:Partial<ProcessingOptions>={}) {
     const next=await o.store.mutate(key,c=>{
       assertSource(c);
       if(c&&processingActive(c)){assertIntent(c);return undefined;}
-      if(c&&c.run!==existing?.run)throw new ProcessingError(409,'Der Auftrag wurde inzwischen geändert. Bitte erneut versuchen.',true);
+      if(c&&c.run!==existing?.run)throw new ProcessingError(409,'Die Verarbeitung wurde inzwischen an anderer Stelle geändert. Öffne das Meeting erneut aus der Übersicht.',true);
       // Same-revision retries retain paid/result checkpoints and immutable run.
       return same&&c?.run===existing.run?{...c,state:'queued',message:messages.queued,error:undefined,failures:0,waitingSince:undefined,seq:c.seq+1,lease:undefined,leaseUntil:undefined,updatedAt:stamp()}:fresh;
     },meta);
-    if(!next)throw new ProcessingError(503,'Auftrag konnte nicht gesichert werden.');
+    if(!next)throw new ProcessingError(503,'CheatMeet konnte den Start der Verarbeitung nicht speichern. Bitte später erneut versuchen. Bleibt das Problem bestehen, schick bitte dem Betreiber von CheatMeet einen Screenshot dieser Meldung.');
     await send(next);res.status(202).json({job:publicJob(next)});
   }catch(e){fail(res,e);}});
   return router;

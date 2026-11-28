@@ -314,6 +314,100 @@ beforeEach(() => {
   h.calendarGrant.mockReturnValue(true);
 });
 
+it("replaces the start notice with the waiting message and clears it when processing resumes", async () => {
+  initial = { ...fixture(), status: "analyzing", summary: "" };
+  h.stored = { report: initial, dirty: false };
+  view(); await flush();
+  await button("Bericht erstellen").props.onClick();
+  expect(h.handoff).toHaveBeenCalledTimes(1);
+  expect(text(view())).toContain("auch wenn du diesen Tab schließt");
+
+  const waiting = "CheatMeet versucht es stündlich automatisch weiter. Du musst nichts tun.";
+  h.job.mockReturnValue({ reportId: initial.id, stage: "error", error: waiting, serverOwned: true });
+  view(); await flush();
+  const shown = text(view());
+  expect(shown).toContain(waiting);
+  expect(shown).toContain("Bericht noch nicht fertig");
+  expect(shown).not.toContain("auch wenn du diesen Tab schließt");
+  expect(shown).not.toContain("Wähle „Bericht erstellen“");
+
+  h.job.mockReturnValue({ reportId: initial.id, stage: "analyzing", message: "Bericht wird erstellt …", serverOwned: true });
+  expect(text(view())).toContain("Bericht wird erstellt …");
+  expect(text(view())).not.toContain(waiting);
+  await flush();
+  expect(text(view())).not.toContain(waiting);
+
+  h.stored.report = { ...initial, status: "completed", summary: "Die Zusammenfassung ist fertig." };
+  h.job.mockReturnValue({ reportId: initial.id, stage: "done", serverOwned: true });
+  view(); await flush();
+  expect(text(view())).toContain("In Google Drive gespeichert.");
+  expect(text(view())).not.toContain(waiting);
+});
+
+it("keeps a separate calendar error when background processing finishes", async () => {
+  view(); await flush();
+  h.calendar.mockRejectedValueOnce(Error("Der Kalender ist gerade nicht erreichbar."));
+  await button("Neuen Termin anlegen").props.onClick();
+  expect(text(view())).toContain("Der Kalender ist gerade nicht erreichbar.");
+  h.job.mockReturnValue({ reportId: initial.id, stage: "done", serverOwned: true });
+  view(); await flush();
+  expect(text(view())).toContain("In Google Drive gespeichert.");
+  expect(text(view())).toContain("Der Kalender ist gerade nicht erreichbar.");
+});
+
+it.each(["before", "after"])("clears a lost handoff reply arriving %s confirmed completion", async (order) => {
+  initial = { ...fixture(), status: "analyzing", summary: "" };
+  h.stored = { report: initial, dirty: false };
+  let loseReply!: (error: Error) => void;
+  h.handoff.mockImplementationOnce(() => new Promise((_resolve, reject) => { loseReply = reject; }));
+  view(); await flush();
+  const request = button("Bericht erstellen").props.onClick();
+  await flush();
+  expect(h.handoff).toHaveBeenCalledOnce();
+  async function loseResponse() {
+    loseReply(new TypeError("Failed to fetch"));
+    await request;
+  }
+  if (order === "before") await loseResponse();
+
+  h.stored.report = { ...initial, status: "completed", summary: "Saved despite the lost reply." };
+  h.job.mockReturnValue({ reportId: initial.id, stage: "done", serverOwned: true });
+  view(); await flush();
+  h.job.mockReturnValue(undefined); // The completed job was read and cleared.
+  if (order === "after") await loseResponse();
+
+  const shown = text(view());
+  expect(shown).toContain("In Google Drive gespeichert.");
+  expect(shown).not.toMatch(/Failed to fetch|keine Bestätigung/);
+  expect(h.handoff).toHaveBeenCalledOnce();
+  expect(h.analyze).not.toHaveBeenCalled();
+});
+
+it("explains an unconfirmed start without claiming the server did not accept it", async () => {
+  initial = { ...fixture(), status: "error", summary: "" };
+  h.stored = { report: initial, dirty: false };
+  h.handoff.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  view(); await flush();
+  await button("Bericht erstellen").props.onClick();
+  const shown = text(view());
+  expect(shown).toContain("CheatMeet hat keine Bestätigung für den Start erhalten.");
+  expect(shown).not.toContain("Failed to fetch");
+  expect(h.analyze).not.toHaveBeenCalled();
+});
+
+it("does not promise a local draft for an archived OneDrive report when background processing is unavailable", async () => {
+  h.processing = false;
+  initial = { ...fixture(), status: "error", summary: "", driveReportId: undefined, driveSyncedAt: undefined, rawAudioUrl: undefined,
+    home: { provider: "microsoft", connectionId: "archive-account", driveId: "drive", rootId: "root", rootName: "Archiv", folderId: "folder", reportId: "json" } };
+  h.stored = { report: initial, dirty: false };
+  view(); await flush();
+  await button("Bericht erstellen").props.onClick();
+  const shown = text(view());
+  expect(shown).toContain("Die Verarbeitung für OneDrive ist auf diesem Server nicht eingerichtet.");
+  expect(shown).not.toContain("Dein Entwurf bleibt erhalten.");
+  expect(h.handoff).not.toHaveBeenCalled();
+});
+
 it("cannot publish unsaved edits through the calendar action", async () => {
   button("Bearbeiten").props.onClick();
   const calendar = button("Neuen Termin anlegen");

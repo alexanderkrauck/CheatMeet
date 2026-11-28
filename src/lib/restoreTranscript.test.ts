@@ -108,6 +108,16 @@ it.each([false, true])(
   },
 );
 
+it("points to the original OneDrive location when the meeting folder is not linked", async () => {
+  const archive = full(true);
+  const report = { ...archive, home: { ...archive.home!, folderId: undefined, reportId: undefined } };
+  const { restoreReportTranscript } = await import("./restoreTranscript");
+  await expect(restoreReportTranscript("u", report)).rejects.toThrow("Prüfe den ursprünglichen Speicherort des Meetings in OneDrive.");
+  expect(m.download).not.toHaveBeenCalled();
+  expect(m.token).not.toHaveBeenCalled();
+  expect(m.put).not.toHaveBeenCalled();
+});
+
 it("refuses dirty edits, wrong archive identity and an account switch without any local write", async () => {
   const archive = full(false),
     base = projectReport(archive);

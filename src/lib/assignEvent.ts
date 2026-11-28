@@ -47,7 +47,7 @@ export async function assignReportToEvent(
   if (!stored)
     return {
       assigned: false,
-      warnings: ["Der Bericht ist auf diesem Gerät nicht mehr vorhanden."],
+      warnings: ["Auf diesem Gerät ist kein Bericht für dieses Meeting verfügbar. Öffne das Meeting erneut aus der Übersicht und versuche dann, den Termin zuzuordnen."],
     };
 
   const link = {

@@ -139,7 +139,7 @@ export default function AttentionQueue({
       tone: "red",
       icon: <AlertTriangle size={17} />,
       title: report.title || "Unbenanntes Meeting",
-      detail: jobFor(report.id, report)?.error || report.error || "Die Analyse ist fehlgeschlagen.",
+      detail: jobFor(report.id, report)?.error || report.error || "Der Bericht wurde nicht fertiggestellt. Wähle „Öffnen“, um den Stand im Meeting zu prüfen.",
       action: (
         <Link className="btn" to={reportHref(report)}>
           Öffnen
@@ -156,7 +156,7 @@ export default function AttentionQueue({
             title: `${plural(unsynced.length, "Bericht", "Berichte")} nur lokal gespeichert`,
             detail:
               warning ||
-              "Auf diesem Gerät verfügbar, aber noch nicht in der Cloud.",
+              "Auf diesem Gerät verfügbar. Wähle „In der Cloud speichern“, damit du die Berichte auch auf anderen Geräten öffnen kannst.",
             action: (
               <button className="btn" onClick={() => void syncAll()} disabled={busy}>
                 <CloudUpload size={15} />

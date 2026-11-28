@@ -180,7 +180,7 @@ export function toEvent(
 
 async function call(path: string, init: RequestInit = {}) {
   const token = await ensureDriveToken();
-  if (!token) throw new Error("Google ist nicht verbunden.");
+  if (!token) throw new Error("Verbinde in den Einstellungen Google und erlaube den Kalenderzugriff.");
   const response = await fetch(`${API}${path}`, {
     ...init,
     headers: {
@@ -217,8 +217,8 @@ async function call(path: string, init: RequestInit = {}) {
         "Der Termin wurde inzwischen geändert. Bitte erneut laden und die Ergänzung erneut versuchen.",
       );
     if (response.status === 404 || response.status === 410)
-      throw fail("Der Kalendereintrag existiert nicht mehr.");
-    throw fail(`Google Kalender: Anfrage fehlgeschlagen (${response.status}).`);
+      throw fail("Dieser Termin ist in Google Kalender nicht mehr verfügbar. Wähle einen anderen Termin.");
+    throw fail(`Google Kalender konnte den Vorgang nicht abschließen. Bitte erneut versuchen. (Technisches Detail: Status ${response.status})`);
   }
   return response.json();
 }
@@ -380,7 +380,7 @@ export async function availableCalendars(
     if (!pageToken) return calendars;
   }
   throw new Error(
-    "Die Kalenderliste ist zu groß und wurde nicht vollständig geladen. Bitte beim Anbieter prüfen.",
+    "CheatMeet konnte nicht alle Google-Kalender laden. Fehlt ein Kalender in der Auswahl, prüfe ihn direkt in Google Kalender.",
   );
 }
 
@@ -474,7 +474,7 @@ export const updateEventDescription = async (
   }
   if (!event.etag)
     throw new Error(
-      "Die Version des Termins fehlt. Bitte den Termin erneut laden.",
+      "CheatMeet konnte die aktuelle Fassung des Termins nicht bestätigen. Lade den Termin erneut, bevor du ihn aktualisierst.",
     );
   return call(
     `/calendars/${encodeURIComponent(event.calendarId)}/events/${encodeURIComponent(event.id)}`,

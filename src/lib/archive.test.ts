@@ -118,7 +118,7 @@ describe("toArchive", () => {
     const home = { provider: "microsoft" as const, connectionId: "c", driveId: "d", rootId: "root", rootName: "Meetings", folderId: "f", reportId: "j" };
     const ms = toArchive(full({ home }), DATE);
     expect(fromArchive({ ...ms, home: { ...home, reportId: undefined } }, { home }).home?.reportId).toBe("j");
-    expect(() => fromArchive({ ...ms, home: { ...home, reportId: "other" } }, { home })).toThrow(/Archiv/);
+    expect(() => fromArchive({ ...ms, home: { ...home, reportId: "other" } }, { home })).toThrow(/passen nicht zum ausgewählten Dateiarchiv/);
   });
 
   it("omits this session's internals", () => {
@@ -269,13 +269,13 @@ describe("fromArchive refuses only what it must", () => {
 
   it("still refuses a file that is not a report at all", () => {
     expect(() => fromArchive({ id: 1, title: "x", date: DATE }, IDS)).toThrow(
-      /Ungültige Berichtsdaten/,
+      /Berichtsdatei im Archiv nicht lesen/,
     );
     expect(() =>
       fromArchive({ ...full(), takeaways: [{ nope: true }] }, IDS),
-    ).toThrow(/Ungültige Berichtsinhalte/);
+    ).toThrow(/unvollständige oder ungültige Angaben/);
     expect(() =>
       fromArchive({ ...full(), rawAudioUrl: 42 }, IDS),
-    ).toThrow(/Ungültige Audioreferenz/);
+    ).toThrow(/Originalaufnahme anhand der Berichtsdatei nicht zuordnen/);
   });
 });

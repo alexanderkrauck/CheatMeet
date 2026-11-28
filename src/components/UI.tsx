@@ -74,7 +74,7 @@ export const dateTimeLabel = (date: string) => {
 const STATUS_TEXT = {
   completed: "Bericht erstellt",
   error: "Analyse fehlgeschlagen",
-  analyzing: "Analyse unterbrochen?",
+  analyzing: "Analyse nicht abgeschlossen",
   pending: "Entwurf",
 };
 const STATUS_TONE = {
@@ -87,7 +87,7 @@ const STATUS_TONE = {
 /**
  * `running` is what the pipeline knows and the stored status cannot: a report
  * mid-analysis is persisted as "analyzing", so without it the badge reads
- * "Analyse unterbrochen?" directly beneath a pill saying the analysis is live.
+ * "Analyse nicht abgeschlossen" directly beneath a pill saying the analysis is live.
  */
 const CALENDAR_TEXT: Record<CalendarState, string> = {
   none: "Kein Termin",

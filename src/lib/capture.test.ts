@@ -613,6 +613,28 @@ it("recovers the newer in-memory take on return after an owner checkpoint fails"
   vi.mocked(getDraft).mockReset().mockResolvedValue(undefined);
 });
 
+it("explains how to keep a recording when device storage fails and clears the warning after recovery", async () => {
+  const { appendRecordingChunk } = await import("./local");
+  const mic = new FakeTrack();
+  vi.mocked(navigator.mediaDevices.getUserMedia).mockResolvedValue(new FakeStream([mic]) as unknown as MediaStream);
+  await startRecording(true, async () => {}, "mic");
+  vi.mocked(appendRecordingChunk).mockRejectedValue(new Error("journal unavailable"));
+  try {
+    FakeRecorder.last!.ondataavailable?.({ data: new Blob(["saved after recovery"]) });
+    await expect(capture.captureQueue()).rejects.toThrow("journal unavailable");
+    await Promise.resolve();
+    const snapshot = capture.captureSnapshot();
+    expect(snapshot.saved).toBe(false);
+    expect(snapshot.error).toContain("nicht vollständig auf diesem Gerät speichern");
+    expect(snapshot.error).toContain("„Audio herunterladen“");
+  } finally {
+    vi.mocked(appendRecordingChunk).mockResolvedValue(undefined);
+  }
+  FakeRecorder.last!.ondataavailable?.({ data: new Blob(["more audio"]) });
+  await capture.captureQueue();
+  expect(capture.captureSnapshot()).toMatchObject({ saved: true, error: "" });
+});
+
 it("keeps release blocked by private state while a failed owner's take is hidden", async () => {
   const { appendRecordingChunk } = await import("./local");
   expect(capture.canReleaseCapture()).toBe(true);
