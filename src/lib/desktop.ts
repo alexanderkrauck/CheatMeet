@@ -1,7 +1,7 @@
 import type { DesktopSession } from "../../shared/desktopSession";
 
 // Set only after both exact assets are published and desktop sign-in works.
-const publishedDesktopVersion = "";
+const publishedDesktopVersion = "0.1.0-preview.3";
 
 export function desktopDownloadRelease(version = publishedDesktopVersion) {
   if (!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-preview\.[1-9]\d*)?$/.test(version)) return null;

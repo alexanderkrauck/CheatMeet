@@ -1,5 +1,6 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({ allowed: true, state: "ready", jobs: [] as any[] }));
@@ -24,7 +25,7 @@ vi.mock("../lib/session", () => ({ errorMessage: String }));
 import StorageSettings from "./StorageSettings";
 
 beforeEach(() => { m.allowed = true; m.state = "ready"; m.jobs = []; });
-const render = () => renderToStaticMarkup(<StorageSettings />);
+const render = () => renderToStaticMarkup(<MemoryRouter><StorageSettings /></MemoryRouter>);
 const updateButton = (html: string) => html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)?.find(button => button.includes("Neue Version laden")) || "";
 it.each(["armed", "recording", "paused", "browser-upload"])("disables a waiting update with an explanation during %s", state => {
   m.allowed = false;
