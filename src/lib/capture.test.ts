@@ -262,6 +262,32 @@ describe("recording audio-source selection", () => {
     expect(capture.captureSnapshot().state).toBe("recording");
   });
 
+  it("discards the desktop companion video immediately and keeps only two audio inputs", async () => {
+    Object.assign(window, { cheatmeetDesktop: { systemAudio: true } });
+    const video = new FakeTrack("video");
+    const system = new FakeTrack("audio");
+    getDisplayMedia.mockResolvedValue(new FakeStream([video, system]));
+    await capture.armCapture(true, async () => {}, "mic+system");
+    expect(video.stop).toHaveBeenCalled();
+    expect(system.stop).not.toHaveBeenCalled();
+    expect(capture.captureSnapshot().sources).toEqual(["mic", "system"]);
+    expect(startAssemblyLive).not.toHaveBeenCalled();
+    await capture.beginRecording(DECISION);
+    expect(vi.mocked(startAssemblyLive).mock.calls[0][0].system?.getAudioTracks()).toEqual([system]);
+  });
+
+  it("does not start mic-only when a requested desktop system-audio track arrived ended", async () => {
+    Object.assign(window, { cheatmeetDesktop: { systemAudio: true } });
+    const system = new FakeTrack("audio");
+    system.end();
+    getDisplayMedia.mockResolvedValue(new FakeStream([system]));
+    await capture.armCapture(true, async () => {}, "mic+system");
+    await capture.beginRecording(null);
+    expect(capture.captureSnapshot()).toMatchObject({ state: "ready", sources: [] });
+    expect(capture.captureSnapshot().error).toContain("Systemaudio ist nicht verfügbar");
+    expect(startAssemblyLive).not.toHaveBeenCalled();
+  });
+
   it("continues with mic-only and a warning when sharing is cancelled", async () => {
     getDisplayMedia.mockRejectedValue(new DOMException("Cancelled", "NotAllowedError"));
     await startRecording(true, async () => {}, "mic+system");

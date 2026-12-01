@@ -1112,6 +1112,9 @@ textarea {
 .connection-provider-grid .field {
   max-width: 100%;
 }
+.desktop-download-page .btn {
+  min-height: 44px;
+}
 .connection-setup > nav {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

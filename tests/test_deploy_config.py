@@ -68,6 +68,15 @@ class DeploymentConfigTests(unittest.TestCase):
     def prepare(self, service=None):
         return module.prepare(service or service_fixture(), "repo/image@sha256:abc", "new-revision")
 
+    def test_desktop_auth_is_off_unless_enabled_by_the_workflow(self):
+        for raw, expected in (("", "false"), ("false", "false"), ("true", "true")):
+            with self.subTest(raw=raw):
+                plain, secrets = module.managed_from_environment({"DESKTOP_AUTH_ENABLED": raw})
+                self.assertEqual(plain["DESKTOP_AUTH_ENABLED"], expected)
+                self.assertNotIn("DESKTOP_AUTH_ENABLED", secrets)
+        with self.assertRaises(ValueError):
+            module.managed_from_environment({"DESKTOP_AUTH_ENABLED": "yes"})
+
     def test_preserves_runtime_settings_and_secret_references(self):
         original = service_fixture()
         result = self.prepare(original)

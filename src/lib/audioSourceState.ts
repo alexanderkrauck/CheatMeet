@@ -29,7 +29,7 @@ export function describeAudioSources(input: {
       warning:
         "Systemaudio wurde nicht freigegeben. Es wird nur das Mikrofon aufgenommen.",
     };
-  if (!input.system.getAudioTracks().length)
+  if (!input.system.getAudioTracks().some((track) => track.readyState !== "ended"))
     return {
       ...micOnly,
       warning:

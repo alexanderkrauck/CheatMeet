@@ -1,0 +1,39 @@
+{
+  "name": "cheatmeet-desktop",
+  "version": "0.1.0-preview.3",
+  "private": true,
+  "description": "CheatMeet desktop audio capture",
+  "author": "Alexander Krauck",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test capture-policy.check.cjs browser-sign-in.check.cjs",
+    "package:mac": "electron-builder --mac dmg --publish never",
+    "package:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "studio.ai.cheatmeet.desktop",
+    "productName": "CheatMeet",
+    "artifactName": "CheatMeet-${version}-${arch}.${ext}",
+    "forceCodeSigning": true,
+    "files": ["main.cjs", "window.cjs", "preload.cjs", "capture-policy.cjs", "browser-sign-in.cjs"],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "type": "distribution",
+      "minimumSystemVersion": "14.2",
+      "icon": "../public/icons/icon-512.png",
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "CheatMeet nimmt nach deinem Start dein Mikrofon für das Meeting auf.",
+        "NSAudioCaptureUsageDescription": "CheatMeet nimmt nach deinem Start den Ton auf, den dein Gerät abspielt."
+      }
+    },
+    "win": { "icon": "../public/icons/icon-512.png" },
+    "nsis": { "oneClick": true, "perMachine": false }
+  }
+}

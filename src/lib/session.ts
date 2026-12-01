@@ -8,6 +8,7 @@ import {
   unlink,
 } from "firebase/auth";
 import { auth, provider } from "./firebase";
+import { continueConnectionInBrowser, desktopBridge } from "./desktop";
 import {markIdentitySetup} from './identitySetup';
 
 const SESSION_KEY = "cheatmeet:drive-session";
@@ -347,6 +348,7 @@ export async function signInGoogle():Promise<void>{
   markIdentitySetup(result.user.uid,getAdditionalUserInfo(result)?.isNewUser===true);
 }
 export async function linkGoogleIdentity():Promise<void>{
+  if (desktopBridge()?.openSettings) return continueConnectionInBrowser();
   const user=auth.currentUser;
   if(!user)throw Error('Bitte zuerst mit dem bestehenden Konto anmelden.');
   const owner=user.uid;
@@ -355,6 +357,7 @@ export async function linkGoogleIdentity():Promise<void>{
 }
 /** Remove only a login method, never provider files, grants or workspace data. */
 export async function unlinkGoogleIdentity(): Promise<void> {
+  if (desktopBridge()?.openSettings) return continueConnectionInBrowser();
   const user = auth.currentUser;
   if (!user) throw Error("Bitte zuerst mit dem bestehenden Konto anmelden.");
   const owner = user.uid;
@@ -385,6 +388,7 @@ export async function unlinkGoogleIdentity(): Promise<void> {
   }
 }
 export async function connectGoogle(): Promise<string> {
+  if (desktopBridge()?.openSettings) return continueConnectionInBrowser();
   const startingUser=auth.currentUser;
   const owner=startingUser?.uid;
   if (!startingUser) throw Error("Bitte zuerst anmelden. Google-Datenzugriff und Anmeldung sind getrennt.");

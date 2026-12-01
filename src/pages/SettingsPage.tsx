@@ -25,6 +25,7 @@ import Preferences from "../components/Preferences";
 import StorageSettings from "../components/StorageSettings";
 import { Notice } from "../components/UI";
 import { auth } from "../lib/firebase";
+import { continueConnectionInBrowser, desktopBridge } from "../lib/desktop";
 import {
   linkMicrosoftIdentity,
   unlinkMicrosoftIdentity,
@@ -369,10 +370,15 @@ export default function SettingsPage() {
                   unabhängig davon.
                 </p>
               </div>
-              <Link className="btn settings-quiet-button" to="/setup">
-                Verbindungen einrichten{" "}
-                <ArrowUpRight size={15} aria-hidden="true" />
-              </Link>
+              {desktopBridge()?.openSettings ? (
+                <button type="button" className="btn settings-quiet-button" onClick={() => void continueConnectionInBrowser().catch(cause => setError(errorMessage(cause)))}>
+                  Verbindungen im Browser einrichten <ArrowUpRight size={15} aria-hidden="true" />
+                </button>
+              ) : (
+                <Link className="btn settings-quiet-button" to="/setup">
+                  Verbindungen einrichten <ArrowUpRight size={15} aria-hidden="true" />
+                </Link>
+              )}
             </div>
             <div className="settings-provider-grid">
               <DriveSettings>

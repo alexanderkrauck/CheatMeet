@@ -9,6 +9,7 @@ import { createTranscriptionRouter } from "./server/transcription";
 import { createMcpRoutes } from "./server/mcp/routes";
 import { createProcessingRouter, processingConfigured } from "./server/processing";
 import { createUsageRouter } from "./server/usage";
+import { createDesktopAuthRouter, desktopAuthConfigured } from "./server/desktopAuth";
 
 async function startServer() {
   const app = express();
@@ -21,6 +22,10 @@ async function startServer() {
   // group has to sit before the SPA fallback below.
   const mcp = createMcpRoutes();
   app.use(mcp.root);
+  app.use("/desktop/approve", (_req, res, next) => {
+    res.set({ "Content-Security-Policy": "frame-ancestors 'none'", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });
+    next();
+  });
   app.use("/api", mcp.api);
   app.use("/api", createAuthRouter());
   app.use('/api',createMicrosoftAuthRouter());
@@ -29,6 +34,7 @@ async function startServer() {
   app.use("/api", createAnalysisRouter());
   app.use("/api", createProcessingRouter());
   app.use("/api", createUsageRouter());
+  app.use("/api", createDesktopAuthRouter());
   app.get("/api/health", (_req, res) =>
     res.json({
       status: "ok",
@@ -37,6 +43,7 @@ async function startServer() {
       mcpConfigured: mcp.enabled,
       processingConfigured: processingConfigured(),
       microsoftConfigured: microsoftConfigured(),
+      desktopAuthConfigured: desktopAuthConfigured(),
     }),
   );
   app.use("/api", (_req, res) =>

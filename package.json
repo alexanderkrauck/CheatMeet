@@ -24,6 +24,7 @@
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "firebase": "^12.19.0",
+    "firebase-admin": "14.5.1",
     "idb-keyval": "^6.3.0",
     "jose": "^6.2.12",
     "lucide-react": "^0.546.0",

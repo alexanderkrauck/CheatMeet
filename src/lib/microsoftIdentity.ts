@@ -1,6 +1,7 @@
 import { OAuthProvider, signInWithPopup, linkWithPopup, getAdditionalUserInfo, reload, unlink } from "firebase/auth";
 import { auth } from "./firebase";
 import {markIdentitySetup} from './identitySetup';
+import { continueConnectionInBrowser, desktopBridge } from "./desktop";
 function provider() {
   const p = new OAuthProvider("microsoft.com");
   p.setCustomParameters({ prompt: "select_account" });
@@ -16,6 +17,7 @@ export async function signInMicrosoft() {
   if(result)markIdentitySetup(result.user.uid,getAdditionalUserInfo(result)?.isNewUser===true);
 }
 export async function unlinkMicrosoftIdentity(): Promise<void> {
+  if (desktopBridge()?.openSettings) return continueConnectionInBrowser();
   const user = auth.currentUser;
   if (!user) throw Error("Bitte zuerst mit dem bestehenden Konto anmelden.");
   const owner = user.uid;
@@ -35,6 +37,7 @@ export async function unlinkMicrosoftIdentity(): Promise<void> {
 }
 
 export async function linkMicrosoftIdentity() {
+  if (desktopBridge()?.openSettings) return continueConnectionInBrowser();
   const user = auth.currentUser;
   if (!user) throw Error("Bitte zuerst mit dem bestehenden Konto anmelden.");
   const uid = user.uid;

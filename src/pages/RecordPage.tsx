@@ -67,6 +67,7 @@ import {
 } from "../lib/microsoft";
 import { getOneDriveItem } from "../lib/onedrive";
 import { liveStatus, shareNotice } from "../lib/liveStatus";
+import { desktopSystemAudio } from "../lib/desktop";
 import {
   captureQueue,
   captureSnapshot,
@@ -226,6 +227,7 @@ export default function RecordPage() {
       live = false;
     };
   }, []);
+  const desktopAudio = desktopSystemAudio();
   const systemAudioAvailable =
     typeof navigator.mediaDevices?.getDisplayMedia === "function";
   const [audioSources, setAudioSources] = useState<AudioSourcePreference>(() =>
@@ -519,7 +521,7 @@ export default function RecordPage() {
       };
       // The explainer's confirmation click must reach getDisplayMedia without
       // an intervening await (native browser activation requirement).
-      if (sharingExplained && sources === "mic+system") {
+      if ((desktopAudio || sharingExplained) && sources === "mic+system") {
         await armCapture(localOnly, verifyStorage, sources);
         if (!current() || captureSnapshot().state !== "armed") return;
         seedRoster();
@@ -1027,7 +1029,7 @@ export default function RecordPage() {
                     onClick={consentGiven}
                   >
                     <Mic size={22} />
-                    Einwilligung erteilt · Aufnahme starten
+                    {desktopAudio ? "Einwilligung erteilt · Transkription starten" : "Einwilligung erteilt · Aufnahme starten"}
                   </button>
                   <button className="walk-secondary" onClick={cancelArmed}>
                     Abbrechen
@@ -1045,7 +1047,7 @@ export default function RecordPage() {
                       ? "Speicherort wird geladen …"
                       : online && !driveReady
                         ? `${storageName} freigeben`
-                        : showConsent ? "Aufnahme vorbereiten" : "Ohne Einwilligungsschritt aufnehmen"}
+                        : showConsent ? "Aufnahme vorbereiten" : desktopAudio ? "Transkription starten" : "Ohne Einwilligungsschritt aufnehmen"}
                   </button>
                   {localStartOffered && (
                     <button
@@ -1236,7 +1238,9 @@ export default function RecordPage() {
                 <span>
                   <strong>Mikrofon + Systemaudio</strong>
                   <small>
-                    {systemAudioAvailable
+                    {desktopAudio
+                      ? "Dein Mikrofon und der Ton, der auf diesem Gerät abgespielt wird. Es wird kein Bildschirmvideo gespeichert."
+                      : systemAudioAvailable
                       ? "Für Video-Calls: dein Mikrofon und der Ton des geteilten Tabs oder Bildschirms, sofern dein Browser ihn unterstützt."
                       : "Bildschirmfreigabe ist in diesem Browser nicht verfügbar. Du kannst mit dem Mikrofon aufnehmen."}
                   </small>

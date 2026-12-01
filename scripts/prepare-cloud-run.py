@@ -12,10 +12,10 @@ RESERVED = {"NODE_ENV"}
 
 
 def managed_from_environment(environ):
-    """The MCP settings a deploy owns, taken from the workflow's environment.
+    """Feature settings a deploy owns, taken from the workflow's environment.
 
-    Both are optional together: the feature is off unless the app has a public
-    URL AND a token secret, so a secret on its own is a misconfiguration.
+    MCP needs a public URL and a token secret. A secret on its own is a
+    misconfiguration.
     """
     plain, secrets = {}, {}
     url = (environ.get("MCP_PUBLIC_URL") or "").strip()
@@ -41,6 +41,11 @@ def managed_from_environment(environ):
             raise ValueError("Microsoft needs client ID, public URL and secret reference together.")
         plain.update({name: microsoft[name] for name in ("MICROSOFT_CLIENT_ID", "MICROSOFT_PUBLIC_URL")})
         secrets["MICROSOFT_CLIENT_SECRET"] = microsoft["MICROSOFT_CLIENT_SECRET_NAME"]
+    if "DESKTOP_AUTH_ENABLED" in environ:
+        desktop = (environ["DESKTOP_AUTH_ENABLED"] or "").strip() or "false"
+        if desktop not in {"true", "false"}:
+            raise ValueError("DESKTOP_AUTH_ENABLED must be true or false.")
+        plain["DESKTOP_AUTH_ENABLED"] = desktop
     return plain, secrets
 
 

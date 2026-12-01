@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 const base = process.argv[2];
 if (!base || !/^https?:\/\//.test(base))
   throw new Error("Pass the deployment URL.");
@@ -60,11 +62,27 @@ for (let attempt = 0; attempt < 20; attempt++) {
       if (worker.status !== 401 && worker.status !== 403)
         throw new Error("Processing worker must reject unauthenticated dispatch, got " + worker.status);
     }
+    const desktopExpected = process.env.DESKTOP_AUTH_ENABLED === "true";
+    if (data.desktopAuthConfigured !== desktopExpected)
+      throw new Error("Deployment does not match the desktop sign-in setting.");
+    const approval = await probe("/desktop/approve");
+    if (!approval.ok || !approval.headers.get("content-security-policy")?.includes("frame-ancestors 'none'") ||
+        approval.headers.get("referrer-policy") !== "no-referrer" || approval.headers.get("cache-control") !== "no-store")
+      throw new Error("Desktop browser approval is missing its response protections.");
+    const start = await fetch(base + "/api/desktop/start", {
+      method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
+      // This creates only an expiring, unapproved attempt on enabled revisions.
+      body: JSON.stringify({ challenge: randomBytes(32).toString("base64url") }),
+      signal: AbortSignal.any([deadline, AbortSignal.timeout(10000)]),
+    });
+    if (start.headers.get("cache-control") !== "no-store" || (desktopExpected
+      ? !start.ok || !/^[A-Za-z0-9_-]{43}$/.test((await start.json()).attempt || "")
+      : start.status !== 503)) throw new Error("Desktop approval store unavailable or unexpected sign-in availability.");
     const privateBundle = await probe("/server.cjs");
     if (privateBundle.status !== 404)
       throw new Error("Server bundle is publicly accessible.");
     console.log(
-      "Deployment health, Gemini/AssemblyAI configuration, SPA routes, PWA assets and (when enabled) MCP discovery passed.",
+      "Deployment health, provider configuration, SPA/PWA routes, MCP and desktop configuration checks passed.",
     );
     process.exit(0);
   } catch (error) {

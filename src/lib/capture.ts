@@ -24,6 +24,7 @@ import { describeAudioSources } from "./audioSourceState";
 import { startAssemblyLive } from "./assemblyLive";
 import { renderTranscript, validLanguages, renameSpeaker, type LiveConnection } from "../../shared/transcription";
 import { defaultLanguages } from "./meetingDefaults";
+import { desktopSystemAudio } from "./desktop";
 
 export type CaptureState = "ready" | "armed" | "recording" | "paused" | "review";
 
@@ -187,7 +188,15 @@ let captureAttempt = 0;
 let armedSources: {
   requested: AudioSourcePreference;
   displayMediaSupported: boolean;
+  desktop: boolean;
 } | null = null;
+
+function desktopAudioUnavailable(): Error {
+  const remedy = window.cheatmeetDesktop?.platform === "darwin"
+    ? "Erlaube CheatMeet in den Systemeinstellungen die Systemaudioaufnahme und versuche es erneut."
+    : "Prüfe das aktive Ausgabegerät und versuche es erneut.";
+  return new Error(`Systemaudio ist nicht verfügbar. ${remedy} Oder wähle „Nur Mikrofon“.`);
+}
 
 const elapsed = () => clock.read();
 const ownerChanged = () => changingOwner || !snapshot.owner || auth.currentUser?.uid !== snapshot.owner;
@@ -246,8 +255,11 @@ function watchSystemAudio(system?: MediaStream) {
         displayMediaSupported: armedSources?.displayMediaSupported ?? false,
         system: undefined,
       }).sources,
-      warning:
-        "Die Bildschirmfreigabe wurde beendet. Es wird weiter nur das Mikrofon aufgenommen.",
+      warning: armedSources?.desktop
+        ? snapshot.state === "armed"
+          ? "Systemaudio wurde unterbrochen. Bereite die Aufnahme erneut vor oder wähle „Nur Mikrofon“."
+          : "Systemaudio wurde unterbrochen. Es wird weiter nur das Mikrofon aufgenommen."
+        : "Die Bildschirmfreigabe wurde beendet. Es wird weiter nur das Mikrofon aufgenommen.",
     });
   };
   if (alreadyEnded) onEnded();
@@ -545,14 +557,19 @@ export async function armCapture(
   const captureOwner = snapshot.owner;
   const current = () => attempt === captureAttempt && snapshot.owner === captureOwner &&
     snapshot.draft.report.id === reportId && !ownerChanged();
+  const desktop = desktopSystemAudio();
+  const displayMediaSupported = typeof navigator.mediaDevices?.getDisplayMedia === "function";
   let share: Promise<MediaStream | undefined> | undefined;
   // Request display capture during the actual click, before Drive/mic awaits
   // consume transient user activation. Keep its rejection handled immediately.
-  if (audioSources === "mic+system" && navigator.mediaDevices?.getDisplayMedia) {
+  if (audioSources === "mic+system" && displayMediaSupported) {
     try {
       share = navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
         .then(stream => {
           if (!current()) { stream.getTracks().forEach(t => t.stop()); return undefined; }
+          // Chromium requires a companion video track; the desktop supplies
+          // only its own frame. Do not retain or record the track.
+          if (desktop) stream.getTracks().filter(t => t.kind === "video").forEach(t => t.stop());
           sources.system = stream;
           return stream;
         }, () => undefined);
@@ -585,10 +602,9 @@ export async function armCapture(
     // getDisplayMedia and discarding the result would still interrupt them
     // with a dialog for something they already said they did not want.
     let system: MediaStream | undefined;
-    const displayMediaSupported = !!navigator.mediaDevices.getDisplayMedia;
     if (audioSources === "mic+system" && displayMediaSupported) {
       emit({
-        busy: "Systemaudio freigeben … Teile den Tab oder Bildschirm und aktiviere „Audio teilen“.",
+        busy: desktop ? "Systemaudio vorbereiten …" : "Systemaudio freigeben … Teile den Tab oder Bildschirm und aktiviere „Audio teilen“.",
       });
       system = await share;
       if (!current()) return;
@@ -600,14 +616,19 @@ export async function armCapture(
       displayMediaSupported,
       system,
     });
+    if (!resolved.sources.includes("system")) {
+      if (desktop && audioSources === "mic+system") throw desktopAudioUnavailable();
+      system?.getTracks().forEach(track => track.stop());
+      sources.system = system = undefined;
+    }
     if (resolved.warning) emit({ warning: resolved.warning });
 
     // Microphone only: this list answers "is the capture device still alive",
     // and the display source is independently disposable. Including it meant
     // that clicking Chrome's "Freigabe beenden" ended the whole meeting.
     captureTracks = [...mic.getAudioTracks()];
+    armedSources = { requested: audioSources, displayMediaSupported, desktop };
     stopSystemWatch = watchSystemAudio(system);
-    armedSources = { requested: audioSources, displayMediaSupported };
     // Asking for persistent storage raises its own prompt in some browsers —
     // exactly the dialog the armed window exists to get out of the way.
     void navigator.storage?.persist?.().catch(() => {});
@@ -673,6 +694,8 @@ export async function beginRecording(decision: ConsentDecision | null) {
       displayMediaSupported: armedSources?.displayMediaSupported ?? false,
       system,
     });
+    if (armedSources?.desktop && armedSources.requested === "mic+system" && !resolved.sources.includes("system"))
+      throw desktopAudioUnavailable();
     // Built here, from the sources that are actually live, so the record can
     // never claim a source the recording does not contain. Null when the user
     // turned the step off: a meeting with no notice documents none, rather
@@ -711,7 +734,8 @@ export async function beginRecording(decision: ConsentDecision | null) {
     // Cancel/sign-out can happen during the durable consent write. Neither
     // providers nor the recorder may start from an obsolete preparation.
     if (!current()) return;
-    if (mic.getAudioTracks().some(track => track.readyState === "ended") || sources.system !== system)
+    if (mic.getAudioTracks().some(track => track.readyState === "ended") || sources.system !== system ||
+        (resolved.sources.includes("system") && !system?.getAudioTracks().some(track => track.readyState !== "ended")))
       throw new Error("Die Audioquellen haben sich geändert. Bitte die Aufnahme neu vorbereiten und den Hinweis erneut bestätigen.");
 
     const systemAudio =

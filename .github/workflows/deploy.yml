@@ -30,6 +30,9 @@ jobs:
       MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
       MICROSOFT_PUBLIC_URL: ${{ vars.MICROSOFT_PUBLIC_URL }}
       MICROSOFT_CLIENT_SECRET_NAME: ${{ vars.MICROSOFT_CLIENT_SECRET_NAME }}
+      # The deploy smoke checks configuration and the attempt store. Real
+      # account and archive checks are separate release acceptance steps.
+      DESKTOP_AUTH_ENABLED: 'true'
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4

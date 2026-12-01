@@ -23,6 +23,8 @@ import CalendarPage from "./pages/CalendarPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsagePage from "./pages/UsagePage";
 import ConnectPage from "./pages/ConnectPage";
+import DesktopApprovalPage from "./pages/DesktopApprovalPage";
+import DesktopDownloadPage from "./pages/DesktopDownloadPage";
 import RecordPage from "./pages/RecordPage";
 import ReportPage from "./pages/ReportPage";
 
@@ -53,7 +55,7 @@ function EntryRoute({signedIn,setupPending,notice}:{signedIn:boolean;setupPendin
 function RouteTitle(){
   const {pathname}=useLocation();
   useEffect(()=>{
-    const titles:Record<string,string>={'/':'Anmelden','/dashboard':'Übersicht','/calendar':'Kalender','/usage':'Nutzung','/settings':'Einstellungen','/setup':'Verbindungen einrichten','/record':'Meeting aufnehmen','/connect':'Assistent verbinden'};
+    const titles:Record<string,string>={'/':'Anmelden','/dashboard':'Übersicht','/calendar':'Kalender','/usage':'Nutzung','/settings':'Einstellungen','/setup':'Verbindungen einrichten','/record':'Meeting aufnehmen','/connect':'Assistent verbinden','/desktop/approve':'Desktop-App verbinden','/download':'Desktop-App herunterladen'};
     document.title=`${titles[pathname]||(/^\/report\/[^/]+\/?$/.test(pathname)?'Meeting-Bericht':'Seite nicht gefunden')} · CheatMeet`;
   },[pathname]);
   return null;
@@ -155,6 +157,8 @@ export default function App() {
           />
           {/* Reachable signed out: signing in re-renders this page, keeping the signed request in the address. */}
           <Route path="/connect" element={<ConnectPage signedIn={Boolean(user)} />} />
+          <Route path="/desktop/approve" element={<DesktopApprovalPage signedIn={Boolean(user)} />} />
+          <Route path="/download" element={<DesktopDownloadPage />} />
           {/* One gate for every screen that wears the app frame. */}
           <Route
             element={<SessionGate signedIn={Boolean(user)}><AppLayout /></SessionGate>}

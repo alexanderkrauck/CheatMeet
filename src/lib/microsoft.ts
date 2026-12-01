@@ -1,4 +1,5 @@
 import { auth } from "./firebase";
+import { continueConnectionInBrowser, desktopBridge } from "./desktop";
 export interface MicrosoftConnection {
   connectionId: string;
   accountName: string;
@@ -167,6 +168,7 @@ export async function disconnectMicrosoft(connectionId: string) {
   await loadMicrosoftConnections();
 }
 export function connectMicrosoft(calendar = false): Promise<void> {
+  if (desktopBridge()?.openSettings) return continueConnectionInBrowser();
   const { check } = microsoftOwner();
   const popup = window.open(
     "about:blank",

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Link } from "react-router-dom";
 import { Download, HardDrive, RefreshCw, Trash2 } from "lucide-react";
 import {
   applyUpdate,
@@ -15,6 +16,7 @@ import {
 import { plural } from "../lib/meetingMeta";
 import { uid } from "../lib/reports";
 import { errorMessage } from "../lib/session";
+import { desktopBridge, desktopDownloadRelease } from "../lib/desktop";
 import { captureSnapshot, subscribeCapture } from "../lib/capture";
 import { activeJobs, subscribeJobs } from "../lib/pipeline";
 
@@ -144,6 +146,9 @@ export default function StorageSettings() {
             </p>
           )}
         </div>
+      )}
+      {!desktopBridge() && desktopDownloadRelease() && (
+        <Link className="btn" to="/download"><Download size={16} /> Desktop-App für Mac und Windows</Link>
       )}
       {message && (
         <p className="muted small" role="status">

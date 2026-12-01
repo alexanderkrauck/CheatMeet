@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   importAudio: vi.fn(), connect: vi.fn(), query: "", getEvent: vi.fn(), setEvent: vi.fn(),
   cleanups: new Map<number, () => void>(), disarm: vi.fn(), verify: vi.fn(),
   capture: null as typeof import("../lib/capture") | null,
+  sources: "mic" as "mic" | "mic+system",
 }));
 vi.mock("react", async (load) => {
   const actual = await load<typeof import("react")>();
@@ -58,7 +59,7 @@ vi.mock("../lib/microsoft", () => ({ cachedMicrosoftConnections: () => [], conne
 vi.mock("../lib/onedrive", () => ({ getOneDriveItem: vi.fn() }));
 vi.mock("../lib/consentDraft", () => ({ draftConsentNotice: vi.fn() }));
 vi.mock("../lib/meetingDefaults", () => ({ consentStepEnabled: () => h.consent, setConsentStep: (on: boolean) => { h.consent = on; }, savedRetention: () => ({ audioDays: 30, textDays: null }), defaultLanguages: () => ["de"] }));
-vi.mock("../lib/audioSources", () => ({ audioSourcePreference: () => "mic", setAudioSourcePreference: vi.fn() }));
+vi.mock("../lib/audioSources", () => ({ audioSourcePreference: () => h.sources, setAudioSourcePreference: vi.fn() }));
 vi.mock("../lib/calendar", () => ({ getEvent: h.getEvent }));
 vi.mock("../lib/pipeline", () => ({ startProcessing: vi.fn() }));
 vi.mock("../lib/capture", () => ({
@@ -117,6 +118,7 @@ function unmount() {
 beforeEach(() => {
   vi.clearAllMocks(); h.slots = []; h.effects = []; h.cursor = 0; h.owner = "alice"; h.consent = true;
   h.cleanups.clear(); h.capture = null;
+  h.sources = "mic";
   h.token = "token"; h.query = "";
   h.getEvent.mockReset();
   h.setEvent.mockImplementation((event: any) => {
@@ -140,6 +142,25 @@ afterEach(() => {
   unmount();
   h.capture?.disarmCapture();
   h.capture = null;
+});
+
+it.each([true, false])("uses the desktop Start button without a browser share step (consent=%s)", async (consent) => {
+  Object.assign(window, { cheatmeetDesktop: { systemAudio: true } });
+  vi.stubGlobal("navigator", { onLine: true, mediaDevices: { getDisplayMedia: vi.fn() } });
+  h.sources = "mic+system";
+  h.consent = consent;
+  h.snap.state = "ready";
+  h.snap.draft.audio = undefined;
+  button(await ready(), consent ? "Aufnahme vorbereiten" : "Transkription starten").props.onClick();
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  expect(h.arm).toHaveBeenCalledExactlyOnceWith(false, expect.any(Function), "mic+system");
+  expect(text(render())).not.toContain("Gleich fragt der Browser");
+  if (consent) {
+    expect(h.start).not.toHaveBeenCalled();
+    expect(nodes(render()).some(n => n.type === ArmedMeeting)).toBe(true);
+  } else {
+    expect(h.start).toHaveBeenCalledExactlyOnceWith(null);
+  }
 });
 
 it.each([
