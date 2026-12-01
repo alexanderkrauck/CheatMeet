@@ -161,7 +161,7 @@ export default function App() {
           <Route path="/download" element={<DesktopDownloadPage />} />
           {/* One gate for every screen that wears the app frame. */}
           <Route
-            element={<SessionGate signedIn={Boolean(user)}><AppLayout /></SessionGate>}
+            element={<SessionGate signedIn={Boolean(user)}><AppLayout setupPending={setupPending} /></SessionGate>}
           >
             <Route path="/dashboard" element={setupPending?<Navigate to="/setup" replace/>:<Dashboard />} />
             <Route path="/setup" element={user?<SetupRoute owner={user.uid}/>:<Navigate to="/" replace/>} />

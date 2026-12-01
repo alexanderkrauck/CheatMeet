@@ -2520,6 +2520,17 @@ body {
 .install-banner .btn {
   min-height: 44px;
 }
+.install-banner-desktop {
+  background: var(--brand-wash);
+}
+.install-banner-desktop strong {
+  display: block;
+  font-size: 14px;
+}
+.install-banner-desktop small {
+  display: block;
+  font-size: 12px;
+}
 
 /* --- Storage figures -------------------------------------------------------- */
 .storage-figures {

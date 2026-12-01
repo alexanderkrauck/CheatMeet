@@ -44,7 +44,7 @@ const signOutNow = () => void signOut(auth).catch(() => {});
  * here so every screen keeps it, rather than each page re-deciding what the
  * header holds.
  */
-export default function AppLayout() {
+export default function AppLayout({ setupPending = false }: { setupPending?: boolean }) {
   const [online, setOnline] = useState(navigator.onLine);
   const navigate = useNavigate();
   const location = useLocation();
@@ -214,7 +214,8 @@ export default function AppLayout() {
           </Menu>
         </header>
 
-        <InstallApp signedIn />
+        {/* Do not flash an install prompt while the overview redirects to setup. */}
+        {(!onOverview || !setupPending) && <InstallApp signedIn />}
 
         {!online && (
           <div className="offline no-print">

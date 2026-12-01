@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Download, RefreshCw, X } from "lucide-react";
+import { desktopBridge, desktopDownloadRelease } from "../lib/desktop";
 import {
   applyUpdate,
   canApplyUpdate,
@@ -10,6 +11,15 @@ import {
 } from "../lib/install";
 import { captureSnapshot, subscribeCapture } from "../lib/capture";
 import { activeJobs, subscribeJobs } from "../lib/pipeline";
+
+const DESKTOP_DISMISSED = "cheatmeet:desktop-recommendation-dismissed";
+
+function desktopBrowser() {
+  if (typeof navigator === "undefined") return false;
+  const { userAgent, maxTouchPoints } = navigator;
+  // iPad Safari can use a Mac user agent; exact OS and chip requirements are on /download.
+  return /Windows NT/.test(userAgent) || (/Macintosh/.test(userAgent) && !(maxTouchPoints > 1));
+}
 
 /**
  * Mounted once after sign-in. On small login/consent screens a fixed nudge
@@ -24,6 +34,10 @@ export default function InstallApp({
     installState,
   );
   const [dismissed, setDismissed] = useState(false);
+  const [desktopDismissed, setDesktopDismissed] = useState(() => {
+    try { return window.localStorage.getItem(DESKTOP_DISMISSED) === "1"; }
+    catch { return false; }
+  });
   const location = useLocation();
   useSyncExternalStore(subscribeCapture, captureSnapshot, captureSnapshot);
   useSyncExternalStore(subscribeJobs, activeJobs, activeJobs);
@@ -32,13 +46,43 @@ export default function InstallApp({
   // The capture screen owns its bottom edge, exactly as JobProgress respects.
   if (
     !signedIn ||
-    dismissed ||
     location.pathname === "/setup" ||
     location.pathname === "/connect" ||
-    location.pathname.startsWith("/record") ||
-    (!update && !prompt && !ios)
+    location.pathname.startsWith("/record")
   )
     return null;
+
+  const nativeApp = desktopBridge();
+  // Prefer one install suggestion. Web-app installation stays in settings,
+  // and a waiting web-app update still takes precedence over either install.
+  const release = !update && !nativeApp && desktopBrowser() ? desktopDownloadRelease() : null;
+  if (release) {
+    if (desktopDismissed || location.pathname !== "/dashboard" || new URLSearchParams(location.search).get("q")?.trim())
+      return null;
+    return (
+      <aside className="install-banner install-banner-desktop no-print" aria-label="Desktop-App empfohlen">
+        <p>
+          <strong>Für Aufnahmen empfehlen wir die Desktop-App.</strong>
+          Nach der Einrichtung kannst du Mikrofon und Systemton ohne Bildschirmauswahl aufnehmen.
+          {release.preview && <small className="muted">Entwicklervorschau für kompatible Macs und Windows-PCs</small>}
+        </p>
+        <div className="actions">
+          <Link className="btn btn-primary" to="/download">
+            <Download size={16} aria-hidden="true" /> Desktop-App herunterladen
+          </Link>
+          <button type="button" className="btn btn-ghost" aria-label="Desktop-Empfehlung ausblenden" onClick={() => {
+            setDesktopDismissed(true);
+            try { window.localStorage.setItem(DESKTOP_DISMISSED, "1"); }
+            catch { /* Still hidden in this workspace if browser storage is blocked. */ }
+          }}>
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+      </aside>
+    );
+  }
+
+  if (dismissed || (!update && (nativeApp || (!prompt && !ios)))) return null;
   return (
     <aside
       className="install-banner no-print"
